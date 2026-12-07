@@ -1,4 +1,5 @@
 export type CollectionType = 'account' | 'keyword' | 'hashtag'
+export type AudienceType = 'followers' | 'following' | 'verified_followers'
 export type PostType = 'tweet' | 'reply' | 'quote' | 'repost' | 'unknown'
 
 export type Media = { type?: string; url: string; posterUrl?: string }
@@ -18,8 +19,15 @@ export type Profile = {
   displayName?: string; username?: string; avatarUrl?: string; customAvatarUrl?: string; headerImageUrl?: string; bio?: string
   location?: string; website?: string; joinedAt?: string; followersCount?: number; followingCount?: number
 }
+export type AudienceUser = {
+  id: string; name: string; username: string; bio?: string; location?: string; url?: string
+  followersCount?: number; followingCount?: number; tweetCount?: number; listedCount?: number
+  verified?: boolean; protected?: boolean; createdAt?: string; profileImageUrl?: string; profileImageUrlFallbacks?: string[]; profileUrl?: string
+}
 export type Collection = {
   id: string; type: CollectionType; title: string; query: string; posts: Post[]; accountProfile?: Profile
+  dataKind?: 'posts' | 'audience'; audienceType?: AudienceType; audienceOwner?: string; people?: AudienceUser[]
+  audiences?: Partial<Record<AudienceType, AudienceUser[]>>
   sourceName: string; sourceFormat: 'CSV' | 'XML' | 'JSON'; importedAt: string; sourcePeriod?: { from?: string; to?: string }
   sourceText?: string; originalSourceText?: string
 }

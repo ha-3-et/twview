@@ -1,6 +1,6 @@
 import Papa from 'papaparse'
 import { createId } from './id'
-import type { Collection, CollectionType, EmbeddedPost, ImportResult, Media, Post, PostType, Profile } from './types'
+import type { AudienceType, AudienceUser, Collection, CollectionType, EmbeddedPost, ImportResult, Media, Post, PostType, Profile } from './types'
 
 type Row = Record<string, string>
 const text = (row: Row, key: string) => (row[key] ?? '').trim()
@@ -89,6 +89,50 @@ const xporterKeys = {
   mediaType: ['メディア種類', 'Media_Type', 'media_type', 'MediaType', 'Media Type']
 } as const
 const xporterField = (row: Row, field: keyof typeof xporterKeys) => firstOf([row], xporterKeys[field]) || ''
+const xporterUserKeys = {
+  id: ['id', 'user_id', 'User_ID', 'ID', 'ユーザーID', 'ユーザー ID'],
+  username: ['username', 'Username', 'screen_name', 'handle', 'ユーザー名', 'アカウント名'],
+  name: ['name', 'display_name', 'Display_Name', 'Name', '名前', '表示名'],
+  bio: ['bio', 'description', 'Bio', 'Description', '自己紹介', 'プロフィール'],
+  location: ['location', 'Location', '場所'],
+  url: ['url', 'website', 'URL', 'ウェブサイト', 'Webサイト'],
+  followers: ['followers_count', 'Followers_Count', 'FollowersCount', 'フォロワー数'],
+  following: ['following_count', 'Following_Count', 'FollowingCount', 'フォロー数'],
+  tweets: ['tweet_count', 'statuses_count', 'Tweet_Count', 'ツイート数', '投稿数'],
+  listed: ['listed_count', 'Listed_Count', 'リスト登録数'],
+  verified: ['verified', 'is_blue_verified', 'verified_type', '認証済み', '認証'],
+  protected: ['protected', 'is_protected', 'protected_account', '非公開'],
+  createdAt: ['created_at', 'Created_At', 'account_created_at', '作成日', 'アカウント作成日'],
+  avatar: ['profile_image_url', 'profile_image_url_https', 'Profile_Image_URL', 'Profile_Image_URL_https', 'Profile Image URL', 'Profile Image', 'Avatar_URL', 'avatar_url', 'Avatar', 'ProfileImageURL', 'author_profile_image_url', 'authorProfileImageUrl', 'User_Profile_Image_URL', 'プロフィール画像URL'],
+  profileUrl: ['profile_url', 'Profile_URL', 'プロフィールURL']
+} as const
+const xporterUserValue = (row: Row, field: keyof typeof xporterUserKeys) => firstOf([row], xporterUserKeys[field]) || ''
+const userListRows = (rows: Row[]) => {
+  const row = rows[0]
+  if (!row || !xporterUserKeys.id.some(key => key in row) || !xporterUserKeys.username.some(key => key in row)) return false
+  if (xporterKeys.text.some(key => key in row)) return false
+  return true
+}
+const audienceTypeFromFilename = (filename: string, rows: Row[] = []): AudienceType | undefined => {
+  const typeValue = firstOf(rows, ['list_type', 'audience_type', 'export_type', 'List_Type', 'リスト種類'])?.toLocaleLowerCase() || ''
+  if (/verified/.test(typeValue)) return 'verified_followers'
+  if (/following|フォロー中/.test(typeValue)) return 'following'
+  if (/followers|フォロワー/.test(typeValue)) return 'followers'
+  const lower = filename.toLocaleLowerCase()
+  if (/verified[ _-]?followers?|認証済みフォロワー/.test(lower)) return 'verified_followers'
+  if (/followers?|フォロワー/.test(lower)) return 'followers'
+  if (/following|フォロー中|フォローリスト/.test(lower)) return 'following'
+  return undefined
+}
+const audienceOwnerFrom = (rows: Row[], filename: string) => {
+  const fromRows = firstOf(rows, ['target_username', 'account_username', 'requested_username', 'profile_username', 'Target Username', '対象ユーザー名', '対象アカウント'])
+  if (fromRows) return handle(fromRows)
+  const named = /(?:followers?|following|verified[ _-]?followers?)[_ -]+@?([a-zA-Z0-9_]{1,15}?)(?=_exported(?:[_ -]|\.|$)|_export(?:[_ -]|\.|$))/i.exec(filename)
+    || /(?:followers?|following|verified[ _-]?followers?)[_ -]+@?([a-zA-Z0-9_]{1,15})/i.exec(filename)
+    || /@([a-zA-Z0-9_]{1,15})[_ -]+(?:followers?|following)/i.exec(filename)
+  return named?.[1] || ''
+}
+const booleanValue = (value: string) => /^(?:true|1|yes|verified|認証済み)$/i.test(value.trim())
 const usernameKeys = ['User_Handle', 'Username', 'User_Name_ID', 'Screen_Name', 'screen_name', 'username', 'user_screen_name', 'user_name']
 const authorNameKeys = ['User_Name', 'Name', 'Display_Name', 'display_name', 'name']
 const followerKeys = ['Follower_Count', 'Followers_Count', 'Followers', 'followers_count', 'followers']
@@ -444,8 +488,49 @@ const mergeDuplicatePost = (existing: Post, incoming: Post): Post => ({
   urls: existing.urls?.length ? existing.urls : incoming.urls,
   raw: { ...incoming.raw, ...existing.raw }
 })
+const buildXporterUserCollection = (rows: Row[], format: 'CSV' | 'XML' | 'JSON', filename: string): ImportResult => {
+  const audienceType = audienceTypeFromFilename(filename, rows)
+  const audienceOwner = audienceOwnerFrom(rows, filename)
+  const unique = new Map<string, AudienceUser>()
+  rows.forEach(row => {
+    const username = handle(xporterUserValue(row, 'username'))
+    if (!username) return
+    const idValue = xporterUserValue(row, 'id') || username
+    const user: AudienceUser = {
+      id: idValue,
+      username,
+      name: xporterUserValue(row, 'name') || username,
+      bio: xporterUserValue(row, 'bio'),
+      location: xporterUserValue(row, 'location'),
+      url: xporterUserValue(row, 'url'),
+      followersCount: number(xporterUserValue(row, 'followers')),
+      followingCount: number(xporterUserValue(row, 'following')),
+      tweetCount: number(xporterUserValue(row, 'tweets')),
+      listedCount: number(xporterUserValue(row, 'listed')),
+      verified: booleanValue(xporterUserValue(row, 'verified')),
+      protected: booleanValue(xporterUserValue(row, 'protected')),
+      createdAt: normalizeDate(xporterUserValue(row, 'createdAt')),
+      profileImageUrl: xporterUserValue(row, 'avatar'),
+      profileUrl: xporterUserValue(row, 'profileUrl') || `https://x.com/${username}`
+    }
+    const key = user.id || username.toLocaleLowerCase()
+    unique.set(key, { ...(unique.get(key) || {} as AudienceUser), ...Object.fromEntries(Object.entries(user).filter(([, value]) => value !== undefined && value !== '')) } as AudienceUser)
+  })
+  const people = [...unique.values()]
+  if (!people.length) throw new Error('ユーザー一覧の有効なデータが見つかりませんでした。')
+  const listLabel = audienceType === 'following' ? 'フォロー中' : audienceType === 'verified_followers' ? '認証済みフォロワー' : 'フォロワー'
+  const title = audienceOwner ? `@${audienceOwner} ${listLabel}` : listLabel
+  const collection: Collection = {
+    id: createId('collection'), type: 'account', dataKind: 'audience', audienceType, audienceOwner,
+    title, query: audienceOwner, posts: [], people,
+    accountProfile: audienceOwner ? { username: audienceOwner, displayName: `@${audienceOwner}` } : undefined,
+    sourceName: filename, sourceFormat: format, importedAt: new Date().toISOString()
+  }
+  return { collection, source: 'XPorter user list', warnings: [] }
+}
 function buildCollection(rows: Row[], format: 'CSV' | 'XML' | 'JSON', filename: string, meta: { query?: string } = {}): ImportResult {
   if (!rows.length) throw new Error('ツイートデータが見つかりませんでした。')
+  if (userListRows(rows)) return buildXporterUserCollection(rows, format, filename)
   const octoparse = ['Tweet_ID', 'Tweet_Content', 'Posted_Time'].every(key => key in rows[0])
   const twexportly = ['tweet_id', 'text', 'created_at'].every(key => key in rows[0])
   const twsearchexport = ['ID', 'Name', 'Handle', 'TweetText', 'TweetCreateTime'].every(key => key in rows[0])
@@ -549,7 +634,7 @@ export async function importText(content: string | ArrayBuffer, filename: string
       const records = Array.isArray(parsed)
         ? parsed
         : isObject(parsed)
-          ? ['posts', 'tweets', 'statuses', 'data'].flatMap(key => Array.isArray(parsed[key]) ? parsed[key] : [])
+        ? ['posts', 'tweets', 'statuses', 'data', 'users', 'followers', 'following'].flatMap(key => Array.isArray(parsed[key]) ? parsed[key] : [])
           : []
       const rows = records.filter(isObject).map(record => Object.fromEntries(Object.entries(record).map(([key, value]) => [
         key,
@@ -559,7 +644,7 @@ export async function importText(content: string | ArrayBuffer, filename: string
         && xporterKeys.id.some(key => key in rows[0])
         && xporterKeys.text.some(key => key in rows[0])
         && (xporterKeys.username.some(key => key in rows[0]) || avatarKeys.some(key => key in rows[0]))
-      return looksLikeXporter ? buildCollection(rows, 'JSON', filename) : buildXApiCollection(parsed, filename)
+      return looksLikeXporter || userListRows(rows) ? buildCollection(rows, 'JSON', filename) : buildXApiCollection(parsed, filename)
     }
     catch (error) {
       if (error instanceof SyntaxError) throw new Error('JSONの形式が正しくありません。')

@@ -8,7 +8,7 @@ import { IconCameraPlus, IconClockHour4, IconHeart, IconLetterCase } from '@tabl
 import { Bookmark, ChevronDown, ChevronLeft, ChevronUp, Copy as CopyIcon, Ellipsis, ExternalLink, FileText, FileUp, Image, Languages, Menu, Play, Search, Sun, X } from 'lucide-react'
 import { createId } from './id'
 import { importFile, importText } from './importers'
-import type { Collection, CollectionType, EmbeddedPost, Media, Post, PostType, Profile } from './types'
+import type { AudienceType, AudienceUser, Collection, CollectionType, EmbeddedPost, Media, Post, PostType, Profile } from './types'
 import './styles.css'
 
 type View = 'timeline' | 'collections' | 'bookmarks' | 'import' | 'settings' | 'info'
@@ -110,7 +110,7 @@ const saveCollections = (items: Collection[]) => {
 }
 const collectionWithoutRawRows = (collection: Collection): Collection => ({ ...collection, posts: collection.posts.map(({ raw, ...post }) => post) })
 const collectionWithStoredSource = (collection: Collection, sourceText: string): Collection => {
-  if (sourceText.length > storedSourceTextLimit || collection.posts.length > largeCollectionPostLimit) return collectionWithoutRawRows(collection)
+  if (sourceText.length > storedSourceTextLimit || collection.posts.length > largeCollectionPostLimit || (collection.people?.length || 0) > largeCollectionPostLimit) return collectionWithoutRawRows(collection)
   return { ...collection, sourceText, originalSourceText: sourceText }
 }
 const useAnimatedClose = (onClose: () => void) => {
@@ -184,6 +184,7 @@ const compactNonZero = (n: number | undefined, locale: string) => n ? compact(n,
 const numberText = (n: number, locale: string) => n.toLocaleString(locale)
 const displayPostText = (text: string) => text.replace(/^'(?=@)/, '')
 const renderTextMentions = (text: string, keyPrefix: string) => text.split(/(@[A-Za-z0-9_]{1,15}|[#＃][^\s#＃]+)/g).map((part, index) => part.startsWith('@') ? <span className="post-mention" key={`${keyPrefix}-mention-${index}`}>{part}</span> : /^[#＃]/.test(part) ? <span className="post-hashtag" key={`${keyPrefix}-hashtag-${index}`}>{part}</span> : part)
+const renderProfileMentions = (text: string, keyPrefix: string) => text.split(/(@[A-Za-z0-9_]{1,15}|https?:\/\/[^\s]+|www\.[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi).map((part, index) => /^(@[A-Za-z0-9_]{1,15}|https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,})/i.test(part) ? <span className="post-link" key={`${keyPrefix}-link-${index}`}>{part}</span> : part)
 const hashtagsNotInText = (text: string, hashtags?: string[]) => {
   const normalizedText = displayPostText(text).replaceAll('＃', '#').toLocaleLowerCase()
   return (hashtags || []).filter(tag => {
@@ -253,10 +254,45 @@ const storedSearchQuery = (collection: Collection) => {
   }
 }
 const collectionDisplayTitle = (collection: Collection) => {
+  if (collection.dataKind === 'audience') return collection.title
   if (collection.type === 'account' && collection.accountProfile?.displayName) return collection.accountProfile.displayName
   // 検索コレクションは投稿者ではなく、検索時に使った語を名称として扱う。
   if (collection.type === 'account') return collection.title
   return storedSearchQuery(collection) || collection.title || collection.query?.trim() || '検索結果'
+}
+const collectionItemCount = (collection: Collection) => collection.dataKind === 'audience' ? collection.people?.length || 0 : collection.posts.length
+const collectionCountLabel = (collection: Collection, copy: Copy, locale: string) => collection.dataKind === 'audience'
+  ? `${numberText(collectionItemCount(collection), locale)} ${copy.import.audienceUsers}`
+  : copy.postCount(collectionItemCount(collection), locale)
+const mergeAudienceUsers = (...groups: AudienceUser[][]) => {
+  const users = new Map<string, AudienceUser>()
+  for (const user of groups.flat()) {
+    const key = user.id ? `id:${user.id}` : `username:${user.username.replace(/^@/, '').toLocaleLowerCase()}`
+    const previous = users.get(key)
+    users.set(key, previous ? { ...previous, ...Object.fromEntries(Object.entries(user).filter(([, value]) => value !== undefined && value !== '')) } as AudienceUser : user)
+  }
+  return [...users.values()]
+}
+const audienceSnapshotWithLatestAvatars = (snapshot: AudienceUser[], ...history: AudienceUser[][]) => {
+  const urlsByIdentity = new Map<string, string[]>()
+  for (const user of history.flat()) {
+    const keys = [user.id ? `id:${user.id}` : '', `username:${user.username.replace(/^@/, '').toLocaleLowerCase()}`].filter(Boolean)
+    const urls = [user.profileImageUrl, ...(user.profileImageUrlFallbacks || [])].map(url => url?.trim()).filter((url): url is string => !!url)
+    for (const key of keys) urlsByIdentity.set(key, [...new Set([...urls, ...(urlsByIdentity.get(key) || [])])])
+  }
+  return snapshot.map(user => {
+    const identityKeys = [`username:${user.username.replace(/^@/, '').toLocaleLowerCase()}`, user.id ? `id:${user.id}` : ''].filter(Boolean)
+    const historicalUrls = identityKeys.flatMap(key => urlsByIdentity.get(key) || [])
+    const urls = [user.profileImageUrl, ...(user.profileImageUrlFallbacks || []), ...historicalUrls]
+      .map(url => url?.trim()).filter((url): url is string => !!url)
+    const uniqueUrls = [...new Set(urls)].slice(0, 6)
+    return uniqueUrls.length ? { ...user, profileImageUrl: uniqueUrls[0], profileImageUrlFallbacks: uniqueUrls.slice(1) } : user
+  })
+}
+const importFileTimestamp = (file: File) => {
+  const match = /(?:exported[_-])?(\d{4}-\d{2}-\d{2})-at-(\d{2})-(\d{2})-(\d{2})/i.exec(file.name)
+  const filenameTimestamp = match ? Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}`) : Number.NaN
+  return Number.isFinite(filenameTimestamp) ? filenameTimestamp : file.lastModified || 0
 }
 const displayAuthorName = (post: Pick<Post, 'authorName' | 'username'>, copy: { unknownAuthor: string }, fallbackDisplayName?: string, fallbackUsername?: string) => {
   const authorName = post.authorName?.trim()
@@ -338,8 +374,22 @@ const absoluteDateText = (date: string, locale: string) => {
 const detailDateTimeText = (date: string, locale: string) => [detailTimeText(date, locale), absoluteDateText(date, locale)].filter(Boolean).join(' · ')
 const profileIconSrc = (src?: string) => src?.trim() || defaultProfileIcon
 const profileAvatarSrc = (profile?: { avatarUrl?: string; customAvatarUrl?: string }, fallback?: string) => profile?.customAvatarUrl || fallback || profile?.avatarUrl
+const postAvatarSrc = (profile: Profile | undefined, post: Post, fallbackUsername?: string) =>
+  sameHandle(post.username || fallbackUsername, profile?.username)
+    ? profileAvatarSrc(profile) || post.authorAvatarUrl
+    : profileAvatarSrc(profile, post.authorAvatarUrl)
 const useDefaultProfileIcon = (image: HTMLImageElement) => {
   if (!image.src.endsWith(defaultProfileIcon)) image.src = defaultProfileIcon
+}
+const useAudienceProfileIcon = (image: HTMLImageElement, user: AudienceUser) => {
+  const urls = [...new Set([user.profileImageUrl, ...(user.profileImageUrlFallbacks || [])].map(url => url?.trim()).filter((url): url is string => !!url))]
+  const nextIndex = Number(image.dataset.avatarFallbackIndex || '0') + 1
+  if (nextIndex < urls.length) {
+    image.dataset.avatarFallbackIndex = String(nextIndex)
+    image.src = urls[nextIndex]
+    return
+  }
+  useDefaultProfileIcon(image)
 }
 type ParsedSearchQuery = {
   includeGroups: string[][]
@@ -517,6 +567,40 @@ const normalizedPostUrl = (url?: string) => (url || '')
   .replace(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com/i, 'https://x.com')
   .replace(/\/$/, '')
   .toLowerCase()
+type ImportMergeError = 'mixedTypesError' | 'accountIdentityMissing' | 'accountMismatch' | 'keywordIdentityMissing' | 'keywordMismatch' | 'audienceTypeMissing' | 'audienceTypeMismatch' | 'audienceOwnerMissing' | 'audienceOwnerMismatch'
+const collectionAccountIdentity = (collection: Collection) => {
+  const profileHandle = collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || ''
+  const postHandles = [...new Set(collection.posts.map(post => post.username?.trim().replace(/^@/, '').toLocaleLowerCase()).filter(Boolean))]
+  if (postHandles.length > 1 || (profileHandle && postHandles.length === 1 && profileHandle !== postHandles[0])) return ''
+  return profileHandle || postHandles[0] || ''
+}
+const collectionKeywordIdentity = (collection: Collection) => {
+  const query = (collection.query || '').trim().normalize('NFKC').toLocaleLowerCase()
+  return /^(?:検索結果|search results?)$/.test(query) ? '' : query
+}
+const importMergeError = (collections: Collection[]): ImportMergeError | null => {
+  if (collections.length < 2) return null
+  const dataKinds = new Set(collections.map(collection => collection.dataKind === 'audience' ? 'audience' : 'posts'))
+  if (dataKinds.size > 1) return 'mixedTypesError'
+  if (collections[0].dataKind === 'audience') {
+    const audienceTypes = collections.map(collection => collection.audienceType || '')
+    if (audienceTypes.some(type => !type)) return 'audienceTypeMissing'
+    if (new Set(audienceTypes).size > 1) return 'audienceTypeMismatch'
+    const owners = collections.map(collection => collection.audienceOwner?.trim().replace(/^@/, '').toLocaleLowerCase() || '')
+    if (owners.some(owner => !owner)) return 'audienceOwnerMissing'
+    return new Set(owners).size > 1 ? 'audienceOwnerMismatch' : null
+  }
+  const types = new Set(collections.map(collection => collection.type))
+  if (types.size > 1) return 'mixedTypesError'
+  if (collections[0].type === 'account') {
+    const identities = collections.map(collectionAccountIdentity)
+    if (identities.some(identity => !identity)) return 'accountIdentityMissing'
+    return new Set(identities).size > 1 ? 'accountMismatch' : null
+  }
+  const identities = collections.map(collectionKeywordIdentity)
+  if (identities.some(identity => !identity)) return 'keywordIdentityMissing'
+  return new Set(identities).size > 1 ? 'keywordMismatch' : null
+}
 const findQuotedPostInCollection = (embedded: EmbeddedPost | undefined, collection: Collection | undefined, owner: Post, fallbackUsername?: string) => {
   if (!embedded || !collection || !(sameHandle(embedded.username, owner.username) || sameHandle(embedded.username, fallbackUsername))) return undefined
   const embeddedId = embedded.id?.trim() || idFromPostUrl(embedded.postUrl || '')?.[2] || ''
@@ -627,8 +711,13 @@ const collectionToXporterCsv = (collection: Collection) => {
     ])
   return `\ufeff${[xporterCsvHeaders, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')}`
 }
-const editableSourceText = (collection: Collection) => collection.sourceText ?? collectionToXporterCsv(collection)
-const originalSourceText = (collection: Collection) => collection.originalSourceText ?? collection.sourceText ?? collectionToXporterCsv(collection)
+const audienceCsvHeaders = ['id', 'username', 'name', 'bio', 'location', 'url', 'followers_count', 'following_count', 'tweet_count', 'listed_count', 'verified', 'protected', 'created_at', 'profile_image_url', 'profile_url', 'list_type', 'target_username']
+const collectionToAudienceCsv = (collection: Collection) => `\ufeff${Papa.unparse({
+  fields: audienceCsvHeaders,
+  data: (collection.people || []).map(user => [user.id, user.username, user.name, user.bio, user.location, user.url, user.followersCount, user.followingCount, user.tweetCount, user.listedCount, user.verified, user.protected, user.createdAt, user.profileImageUrl, user.profileUrl, collection.audienceType, collection.audienceOwner])
+}, { newline: '\r\n' })}`
+const editableSourceText = (collection: Collection) => collection.sourceText ?? (collection.dataKind === 'audience' ? collectionToAudienceCsv(collection) : collectionToXporterCsv(collection))
+const originalSourceText = (collection: Collection) => collection.originalSourceText ?? collection.sourceText ?? (collection.dataKind === 'audience' ? collectionToAudienceCsv(collection) : collectionToXporterCsv(collection))
 const sourceFileName = (collection: Collection) => `${safeFileName(collection.title) || 'tweets'}.${collection.sourceFormat === 'XML' ? 'xml' : collection.sourceFormat === 'JSON' ? 'json' : 'csv'}`
 const scrollPageTop = () => {
   const reset = () => {
@@ -737,7 +826,7 @@ const messages = {
     },
     import: {
       title: 'データを追加',
-      body: 'CSV、XML、またはX API JSONのツイートデータを、この端末だけで閲覧できます。',
+      body: 'CSV、XML、JSON、XLSXの投稿データやフォロワー／フォロー中リストを読み込めます。同じ種類のファイルを複数選ぶと結合します。',
       sourcesTitle: 'ツイートの取得方法',
       sourcesLead: '必要な人向けの補足です。基本はCSV/XML/JSONを用意して読み込んでください。',
       recommended: '補足',
@@ -759,7 +848,34 @@ const messages = {
       loading: '読み込み中…',
       submit: '読み込んで追加',
       privacy: 'データはブラウザ内だけで処理・保存されます。',
-      failure: '読み込みに失敗しました'
+      failure: '読み込みに失敗しました',
+      mixedTypesError: 'アカウント形式とキーワード形式が混在しています。同じ種類のファイルを選択してください。',
+      accountIdentityMissing: 'アカウントを特定できないファイルが含まれています。アカウント名またはユーザー名を確認してください。',
+      accountMismatch: '異なるアカウントのファイルが含まれています。同じアカウントのファイルを選択してください。',
+      keywordIdentityMissing: '検索キーワードを特定できないファイルが含まれています。キーワードが記録されたファイルを選択してください。',
+      keywordMismatch: '異なる検索キーワードのファイルが含まれています。同じキーワードのファイルを選択してください。',
+      mergeTarget: '追加先のコレクション',
+      createNewCollection: '新しいコレクションとして追加',
+      targetMissing: '追加先のコレクションが見つかりません。もう一度選択してください。',
+      audienceType: 'リストの種類',
+      audienceFollowers: 'フォロワー',
+      audienceFollowing: 'フォロー中',
+      audienceVerifiedFollowers: '認証済みフォロワー',
+      audienceOwner: '対象アカウント',
+      audienceOwnerPlaceholder: '例: @OpenAI',
+      audienceRequired: 'リストの種類と対象アカウントを入力してください。',
+      audienceTypeMissing: 'フォロワー／フォロー中の種類を指定してください。',
+      audienceTypeMismatch: '異なる種類のユーザーリストが混在しています。',
+      audienceOwnerMissing: '対象アカウントを特定できません。アカウント名を入力してください。',
+      audienceOwnerMismatch: '対象アカウントが異なるリストは結合できません。',
+      audienceSearch: '名前またはユーザー名で検索',
+      audienceListGroup: 'フォローリスト',
+      audienceUsers: '人',
+      audiencePosts: '投稿',
+      audienceMultipleTypes: '複数種類を自動判定',
+      audienceEmpty: 'このリストにユーザーはいません。',
+      audienceWarningCount: '警告',
+      warningCount: '件の注意'
     },
     settings: {
       appearance: '表示',
@@ -914,7 +1030,7 @@ const messages = {
     },
     import: {
       title: 'Add data',
-      body: 'View CSV, XML, or X API JSON post data locally on this device.',
+      body: 'Import posts and follower/following lists from CSV, XML, JSON, or XLSX. Select multiple files of the same type to combine them.',
       sourcesTitle: 'How to get tweets',
       sourcesLead: 'A quiet note for users who need it. In most cases, prepare a CSV/XML/JSON file and import it here.',
       recommended: 'Note',
@@ -936,7 +1052,34 @@ const messages = {
       loading: 'Importing…',
       submit: 'Import and add',
       privacy: 'Data is processed and saved only in this browser.',
-      failure: 'Import failed'
+      failure: 'Import failed',
+      mixedTypesError: 'The selection mixes account and keyword files. Select files of the same type.',
+      accountIdentityMissing: 'An account cannot be identified in one or more files. Check that each file includes an account name or username.',
+      accountMismatch: 'The files belong to different accounts. Select files from the same account.',
+      keywordIdentityMissing: 'A search keyword cannot be identified in one or more files. Select files that include the keyword.',
+      keywordMismatch: 'The files use different search keywords. Select files with the same keyword.',
+      mergeTarget: 'Add to collection',
+      createNewCollection: 'Create a new collection',
+      targetMissing: 'The destination collection could not be found. Select it again.',
+      audienceType: 'List type',
+      audienceFollowers: 'Followers',
+      audienceFollowing: 'Following',
+      audienceVerifiedFollowers: 'Verified followers',
+      audienceOwner: 'Target account',
+      audienceOwnerPlaceholder: 'Example: @OpenAI',
+      audienceRequired: 'Choose a list type and enter the target account.',
+      audienceTypeMissing: 'Choose whether this is a followers or following list.',
+      audienceTypeMismatch: 'The selection mixes different user-list types.',
+      audienceOwnerMissing: 'The target account could not be identified. Enter its username.',
+      audienceOwnerMismatch: 'Lists for different target accounts cannot be combined.',
+      audienceSearch: 'Search name or username',
+      audienceListGroup: 'User lists',
+      audienceUsers: 'users',
+      audiencePosts: 'Posts',
+      audienceMultipleTypes: 'Types detected from filenames',
+      audienceEmpty: 'There are no users in this list.',
+      audienceWarningCount: 'Warnings',
+      warningCount: 'warnings'
     },
     settings: {
       appearance: 'APPEARANCE',
@@ -1044,6 +1187,7 @@ function App() {
   const savedSettings = load<SettingsState>(settingsKey, {})
   const [collections, setCollections] = useState<Collection[]>(() => load(collectionsKey, []))
   const [activeId, setActiveId] = useState<string | null>(() => load<string | null>('x-archive-active', null))
+  const [activeAudienceType, setActiveAudienceType] = useState<AudienceType | null>(null)
   const [bookmarks, setBookmarks] = useState<string[]>(() => load(bookmarksKey, []))
   const [view, setView] = useState<View>(() => load<View>('x-archive-view', 'timeline'))
   const [drawer, setDrawer] = useState(false)
@@ -1222,7 +1366,7 @@ function App() {
     if (currentPostId !== post.id || currentParams.has('photo') || currentParams.has('movie')) updateDetailUrl(post.id, 'push')
     setDetail(post)
   }, [active?.id])
-  const select = (collection: Collection) => { setActiveId(collection.id); setView('timeline'); closeDetail(); setQuery(''); setSearchDraft(''); setAdvancedSearchOpen(false); setDrawer(false); scrollPageTop() }
+  const select = (collection: Collection) => { setActiveId(collection.id); setActiveAudienceType(null); setView('timeline'); closeDetail(); setQuery(''); setSearchDraft(''); setAdvancedSearchOpen(false); setDrawer(false); scrollPageTop() }
   const toggleBookmark = useCallback((post: Post) => {
     const saved = bookmarks.includes(post.id)
     setBookmarks(saved ? bookmarks.filter(x => x !== post.id) : [...bookmarks, post.id])
@@ -1255,7 +1399,7 @@ function App() {
     setToast(copy.toast.postAdded)
   }, [copy.toast.postAdded])
   const exportCollectionCsv = useCallback((collection: Collection) => {
-    downloadTextFile(`${safeFileName(collectionDisplayTitle(collection))}-xporter.csv`, collectionToXporterCsv(collection))
+    downloadTextFile(`${safeFileName(collectionDisplayTitle(collection))}-${collection.dataKind === 'audience' ? 'users' : 'xporter'}.csv`, collection.dataKind === 'audience' ? collectionToAudienceCsv(collection) : collectionToXporterCsv(collection))
     setToast(copy.toast.csvExported)
   }, [copy.toast.csvExported])
   const saveCollectionSource = useCallback(async (collection: Collection, sourceText: string, reset = false) => {
@@ -1263,14 +1407,18 @@ function App() {
     const result = await importText(sourceText, file.name)
     const parsed = result.collection
     const nextPosts = parsed.posts
-    const keepSourceText = sourceText.length <= storedSourceTextLimit && nextPosts.length <= largeCollectionPostLimit
+    const keepSourceText = sourceText.length <= storedSourceTextLimit && nextPosts.length <= largeCollectionPostLimit && (parsed.people?.length || 0) <= largeCollectionPostLimit
     setCollections(prev => prev.map(item => item.id === collection.id ? {
       ...item,
       posts: keepSourceText ? nextPosts : nextPosts.map(({ raw, ...post }) => post),
+      dataKind: parsed.dataKind ?? item.dataKind,
+      audienceType: parsed.audienceType ?? item.audienceType,
+      audienceOwner: parsed.audienceOwner ?? item.audienceOwner,
+      people: parsed.people ?? item.people,
       accountProfile: parsed.accountProfile ? { ...(item.accountProfile || {}), ...parsed.accountProfile } : item.accountProfile,
       sourceFormat: parsed.sourceFormat,
       sourceText: keepSourceText ? sourceText : undefined,
-      originalSourceText: keepSourceText ? item.originalSourceText ?? item.sourceText ?? collectionToXporterCsv(item) : undefined,
+      originalSourceText: keepSourceText ? item.originalSourceText ?? item.sourceText ?? (item.dataKind === 'audience' ? collectionToAudienceCsv(item) : collectionToXporterCsv(item)) : undefined,
       sourcePeriod: parsed.sourcePeriod
     } : item))
     const validPostIds = new Set(nextPosts.map(post => post.id))
@@ -1289,7 +1437,7 @@ function App() {
       setCollections(prev => prev.map(item => item.id === renamingCollection.id ? {
         ...item,
         title,
-        query: item.query === item.title ? title : item.query,
+        query: item.type === 'account' && item.query === item.title ? title : item.query,
         accountProfile: item.type === 'account' ? { ...(item.accountProfile || {}), displayName: title } : item.accountProfile
       } : item))
     }
@@ -1313,21 +1461,193 @@ function App() {
     setDeletingCollection(null)
     setToast(copy.toast.collectionDeleted)
   }, [active?.id, closeDetail, collections, copy.toast.collectionDeleted, deletingCollection, infoCollectionId, view])
-  const beginImport = async (file: File, choice?: CollectionType, title?: string) => {
-    const isSpreadsheet = /\.(xlsx|xls)$/i.test(file.name)
-    const sourceText = isSpreadsheet ? '' : await file.text()
-    const result = await importFile(file)
-    const chosenType = choice ?? result.collection.type
-    const chosenTitle = title?.trim() || (chosenType === 'account' ? result.collection.accountProfile?.displayName : '') || result.collection.title
-    const collectionBase = { ...result.collection, type: chosenType, title: chosenTitle, query: chosenTitle || result.collection.query, accountProfile: chosenType === 'account' ? { ...(result.collection.accountProfile || {}), displayName: chosenTitle } : result.collection.accountProfile }
+  const beginImport = async (files: File[], choice?: CollectionType, title?: string, targetCollectionId?: string, audienceType?: AudienceType, audienceOwner?: string) => {
+    const indexedFiles = files.map((file, index) => ({ file, index }))
+      .sort((a, b) => importFileTimestamp(a.file) - importFileTimestamp(b.file) || a.index - b.index)
+    const orderedFiles = indexedFiles.map(entry => entry.file)
+    const results = await Promise.all(orderedFiles.map(importFile))
+    const firstCollection = results[0]?.collection
+    if (!firstCollection) throw new Error(copy.import.failure)
+    const importedCollections = results.map(result => result.collection)
+    const isAudience = firstCollection.dataKind === 'audience'
+    if (importedCollections.some(collection => (collection.dataKind === 'audience') !== isAudience)) throw new Error(copy.import.mixedTypesError)
+    if (isAudience) {
+      const chosenAudienceOwner = (audienceOwner || firstCollection.audienceOwner || '').trim().replace(/^@/, '')
+      if (!chosenAudienceOwner) throw new Error(copy.import.audienceOwnerMissing)
+      const normalizedOwner = chosenAudienceOwner.toLocaleLowerCase()
+      if (importedCollections.some(collection => collection.audienceOwner && collection.audienceOwner.replace(/^@/, '').toLocaleLowerCase() !== normalizedOwner)) throw new Error(copy.import.audienceOwnerMismatch)
+      // Audience exports are snapshots. When several files of the same list type
+      // are selected, keep only the newest export instead of accumulating users.
+      const latestAudienceByType = new Map<AudienceType, { collection: Collection; file: File; index: number }>()
+      importedCollections.forEach((collection, index) => {
+        const type = collection.audienceType || audienceType
+        if (type) latestAudienceByType.set(type, { collection, file: orderedFiles[index], index })
+      })
+      const selectedTarget = targetCollectionId ? collections.find(collection => collection.id === targetCollectionId) : undefined
+      if (targetCollectionId && !selectedTarget) throw new Error(copy.import.targetMissing)
+      const accountCollection = selectedTarget?.dataKind !== 'audience' && selectedTarget?.type === 'account' ? selectedTarget : undefined
+      if (accountCollection && collectionAccountIdentity(accountCollection) !== normalizedOwner) throw new Error(copy.import.accountMismatch)
+      if (selectedTarget?.dataKind === 'audience' && selectedTarget.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() !== normalizedOwner) throw new Error(copy.import.audienceOwnerMismatch)
+      if (selectedTarget && !accountCollection && selectedTarget.dataKind !== 'audience') throw new Error(copy.import.mixedTypesError)
+      if (accountCollection) {
+        const importedTypes = [...latestAudienceByType.keys()]
+        if (!importedTypes.length) throw new Error(copy.import.audienceTypeMissing)
+        const relatedLists = collections.filter(collection => collection.dataKind === 'audience' && collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() === normalizedOwner)
+        const nextAudiences: NonNullable<Collection['audiences']> = { ...(accountCollection.audiences || {}) }
+        const previousAudienceUsers = [
+          ...Object.values(accountCollection.audiences || {}),
+          ...[...relatedLists].sort((a, b) => (a.importedAt || '').localeCompare(b.importedAt || '')).map(list => list.people || [])
+        ]
+        for (const list of relatedLists) {
+          // Migrate old standalone lists only when this import does not replace
+          // that type; otherwise stale users could reappear in the snapshot.
+          if (list.audienceType && !latestAudienceByType.has(list.audienceType)) nextAudiences[list.audienceType] = mergeAudienceUsers(nextAudiences[list.audienceType] || [], list.people || [])
+        }
+        for (const [type, latest] of latestAudienceByType) {
+          const importedHistory = importedCollections.filter(collection => (collection.audienceType || audienceType) === type).map(collection => collection.people || [])
+          nextAudiences[type] = audienceSnapshotWithLatestAvatars(latest.collection.people || [], ...previousAudienceUsers, ...importedHistory)
+        }
+        const updatedAccount = { ...accountCollection, audiences: nextAudiences }
+        const relatedIds = new Set(relatedLists.map(collection => collection.id))
+        setCollections(prev => prev.map(collection => collection.id === accountCollection.id ? updatedAccount : collection).filter(collection => !relatedIds.has(collection.id)))
+        setActiveId(accountCollection.id)
+        setView('timeline')
+        scrollPageTop()
+        const totalUsers = importedTypes.reduce((sum, type) => sum + (nextAudiences[type]?.length || 0), 0)
+        setToast(`${accountCollection.accountProfile?.displayName || accountCollection.title} · ${numberText(totalUsers, locale)} ${copy.import.audienceUsers}`)
+        return
+      }
+      const detectedTypes = [...new Set(importedCollections.map(collection => collection.audienceType).filter((value): value is AudienceType => !!value))]
+      if (detectedTypes.length > 1) {
+        if (selectedTarget?.dataKind === 'audience') throw new Error(copy.import.audienceTypeMismatch)
+        for (const type of detectedTypes) {
+          const latest = latestAudienceByType.get(type)
+          const groupFiles = orderedFiles.filter((_, index) => importedCollections[index].audienceType === type)
+          if (!groupFiles.length) continue
+          await beginImport(groupFiles, 'account', undefined, undefined, type, chosenAudienceOwner)
+        }
+        return
+      }
+      const chosenAudienceType = audienceType || firstCollection.audienceType
+      if (!chosenAudienceType) throw new Error(copy.import.audienceTypeMissing)
+      if (importedCollections.some(collection => collection.audienceType && collection.audienceType !== chosenAudienceType)) throw new Error(copy.import.audienceTypeMismatch)
+      if (importedCollections.some(collection => collection.audienceOwner && collection.audienceOwner.replace(/^@/, '').toLocaleLowerCase() !== normalizedOwner)) throw new Error(copy.import.audienceOwnerMismatch)
+      const prepared = importedCollections.map(collection => ({ ...collection, audienceType: chosenAudienceType, audienceOwner: chosenAudienceOwner }))
+      const mergeError = importMergeError(prepared)
+      if (mergeError) throw new Error(copy.import[mergeError])
+      const targetCollection = targetCollectionId ? collections.find(collection => collection.id === targetCollectionId) : undefined
+      if (targetCollectionId && !targetCollection) throw new Error(copy.import.targetMissing)
+      if (targetCollection) {
+        const targetMergeError = targetCollection.dataKind === 'audience' ? importMergeError([targetCollection, ...prepared]) : 'mixedTypesError'
+        if (targetMergeError) throw new Error(copy.import[targetMergeError])
+      }
+      const latestImport = latestAudienceByType.get(chosenAudienceType)
+      if (!latestImport) throw new Error(copy.import.audienceTypeMissing)
+      const importedHistory = importedCollections.filter(collection => (collection.audienceType || audienceType) === chosenAudienceType).map(collection => collection.people || [])
+      const users = audienceSnapshotWithLatestAvatars(latestImport.collection.people || [], targetCollection?.people || [], ...importedHistory)
+      const labels = { followers: copy.import.audienceFollowers, following: copy.import.audienceFollowing, verified_followers: copy.import.audienceVerifiedFollowers }
+      const linkedProfile = targetCollection?.accountProfile || firstCollection.accountProfile
+      const accountLabel = linkedProfile?.displayName || `@${chosenAudienceOwner}`
+      const collectionBase: Collection = {
+        ...(targetCollection || firstCollection), type: 'account', dataKind: 'audience', audienceType: chosenAudienceType,
+        audienceOwner: chosenAudienceOwner, people: users, posts: [], query: chosenAudienceOwner,
+        title: title?.trim() || targetCollection?.title || `${accountLabel} · ${labels[chosenAudienceType]}`,
+        accountProfile: linkedProfile,
+        sourceName: [...(targetCollection?.sourceName ? [targetCollection.sourceName] : []), latestImport.file.name].join(', '),
+        sourceFormat: !targetCollection && !/\.(xlsx|xls)$/i.test(latestImport.file.name) ? latestImport.collection.sourceFormat : 'CSV',
+        importedAt: new Date().toISOString()
+      }
+      const sourceText = !targetCollection && !/\.(xlsx|xls)$/i.test(latestImport.file.name) ? await latestImport.file.text() : collectionToAudienceCsv(collectionBase)
+      const collection = collectionWithStoredSource(collectionBase, sourceText)
+      setCollections(prev => targetCollection ? prev.map(item => item.id === targetCollection.id ? collection : item) : [collection, ...prev])
+      setActiveId(collection.id)
+      setView('timeline')
+      scrollPageTop()
+      const warnings = latestImport.index >= 0 ? results[latestImport.index].warnings.length : 0
+      setToast(`${numberText(collection.people?.length || 0, locale)} ${copy.import.audienceUsers}${warnings ? ` · ${warnings} ${copy.import.warningCount}` : ''}`)
+      return
+    }
+    const mergeError = importMergeError(importedCollections)
+    if (mergeError) throw new Error(copy.import[mergeError])
+    if (!firstCollection) throw new Error('読み込むファイルを選択してください。')
+    const chosenType = choice ?? firstCollection.type
+    const targetCollection = targetCollectionId ? collections.find(collection => collection.id === targetCollectionId) : undefined
+    if (targetCollectionId && !targetCollection) throw new Error(copy.import.targetMissing)
+    const targetMergeError = targetCollection ? importMergeError([targetCollection, ...importedCollections]) : null
+    if (targetCollection && (targetCollection.type !== chosenType || targetMergeError)) {
+      throw new Error(copy.import[targetCollection.type !== chosenType ? 'mixedTypesError' : targetMergeError!])
+    }
+    const postsByKey = new Map<string, Post>()
+    const avatarByHandle = new Map<string, string>()
+    const rememberAvatar = (username: string | undefined, avatarUrl: string | undefined) => {
+      const handle = normalizeHandle(username)
+      const url = avatarUrl?.trim()
+      if (handle && url && !/default_profile|defaultProfileIcon/i.test(url)) avatarByHandle.set(handle, url)
+    }
+    for (const post of [...(targetCollection?.posts || [])].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
+      rememberAvatar(post.username, post.authorAvatarUrl)
+      const key = post.postUrl
+        ? normalizedPostUrl(post.postUrl)
+        : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
+      postsByKey.set(key, post)
+    }
+    if (targetCollection?.accountProfile) rememberAvatar(targetCollection.accountProfile.username, targetCollection.accountProfile.avatarUrl)
+    for (const imported of importedCollections) {
+      for (const post of [...imported.posts].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
+        rememberAvatar(post.username, post.authorAvatarUrl)
+        const key = post.postUrl
+          ? normalizedPostUrl(post.postUrl)
+          : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
+        const existing = postsByKey.get(key)
+        if (!existing) postsByKey.set(key, post)
+        else {
+          const merged = Object.fromEntries(Object.entries(post).filter(([, value]) => value !== undefined && value !== ''))
+          postsByKey.set(key, { ...existing, ...merged, raw: { ...existing.raw, ...post.raw } })
+        }
+      }
+      if (imported.accountProfile) rememberAvatar(imported.accountProfile.username, imported.accountProfile.avatarUrl)
+    }
+    const posts = [...postsByKey.values()]
+      .map(post => {
+        const avatar = avatarByHandle.get(normalizeHandle(post.username))
+        return avatar ? { ...post, authorAvatarUrl: avatar } : post
+      })
+      .sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
+    const allCollections = [...importedCollections, ...(targetCollection ? [targetCollection] : [])]
+    const usernames = new Set(allCollections.map(collection => normalizeHandle(collection.accountProfile?.username)).filter(Boolean))
+    const baseProfile = targetCollection?.accountProfile || firstCollection.accountProfile
+    const latestProfile = importedCollections.map(collection => collection.accountProfile).filter((profile): profile is Profile => !!profile).at(-1)
+    const profileBase = baseProfile || latestProfile
+    const accountProfile = chosenType === 'account' && usernames.size <= 1 && profileBase
+      ? { ...profileBase, ...Object.fromEntries(Object.entries(latestProfile || {}).filter(([, value]) => value !== undefined && value !== '')) as Profile, displayName: title?.trim() || targetCollection?.title || latestProfile?.displayName || profileBase.displayName }
+      : chosenType === 'account' && usernames.size <= 1 ? profileBase : undefined
+    const chosenTitle = title?.trim() || targetCollection?.title || (chosenType === 'account' ? accountProfile?.displayName : '') || firstCollection.title
+    const keywordIdentity = collectionKeywordIdentity(targetCollection || firstCollection)
+    const collectionBase: Collection = {
+      ...(targetCollection || firstCollection),
+      type: chosenType,
+      title: chosenTitle,
+      query: chosenType === 'account' ? accountProfile?.username || chosenTitle : targetCollection?.query || firstCollection.query || keywordIdentity || chosenTitle,
+      posts,
+      accountProfile: accountProfile ? { ...accountProfile, displayName: chosenTitle } : undefined,
+      sourceName: [...(targetCollection?.sourceName ? [targetCollection.sourceName] : []), ...orderedFiles.map(file => file.name)].join(', '),
+      sourceFormat: !targetCollection && orderedFiles.length === 1 && !/\.(xlsx|xls)$/i.test(orderedFiles[0].name) ? firstCollection.sourceFormat : 'CSV',
+      importedAt: new Date().toISOString()
+    }
+    const sourceText = !targetCollection && orderedFiles.length === 1 && !/\.(xlsx|xls)$/i.test(orderedFiles[0].name)
+      ? await orderedFiles[0].text()
+      : collectionToXporterCsv(collectionBase)
     const collection = collectionWithStoredSource(collectionBase, sourceText)
-    setCollections(prev => [collection, ...prev])
+    setCollections(prev => targetCollection
+      ? prev.map(item => item.id === targetCollection.id ? collection : item)
+      : [collection, ...prev])
     setActiveId(collection.id)
     setView('timeline')
     scrollPageTop()
-    setToast(copy.toast.importDone(collection.posts.length, result.warnings.length, locale))
+    const warnings = results.reduce((total, result) => total + result.warnings.length, 0)
+    setToast(copy.toast.importDone(collection.posts.length, warnings, locale))
   }
-  const nav = (target: View) => { closeDetail(); setMediaViewer(null); setView(target); setDrawer(false); setSearching(false); setAdvancedSearchOpen(false); setQuery(''); setSearchDraft(''); scrollPageTop() }
+  const nav = (target: View) => { closeDetail(); setMediaViewer(null); setActiveAudienceType(null); setView(target); setDrawer(false); setSearching(false); setAdvancedSearchOpen(false); setQuery(''); setSearchDraft(''); scrollPageTop() }
   const clearBookmarks = () => {
     setBookmarks([])
     setConfirmingClearBookmarks(false)
@@ -1339,12 +1659,20 @@ function App() {
   const title = view === 'timeline' && active ? collectionDisplayTitle(active) : copy.titles[view as Exclude<View, 'timeline'>]
   const timelineHeader = view === 'timeline' && !!active
   const timelineHeaderTitle = timelineHeader
-    ? (active.type === 'account'
+    ? (active.dataKind === 'audience' ? collectionDisplayTitle(active) : active.type === 'account'
       ? active.accountProfile?.displayName || active.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collectionDisplayTitle(active)
       : collectionDisplayTitle(active))
     : title
+  const timelineSubtitle = timelineHeader
+    ? activeAudienceType && active.audiences?.[activeAudienceType]
+      ? `${copy.postCount(active.posts.length, locale)} · ${numberText(active.audiences[activeAudienceType]!.length, locale)} ${copy.import.audienceUsers}`
+      : collectionCountLabel(active, copy, locale)
+    : undefined
   const hasSearchableData = allPosts.length > 0
-  const searchableView = hasSearchableData && (view === 'timeline' || view === 'bookmarks')
+  const searchableView = hasSearchableData && !activeAudienceType && active?.dataKind !== 'audience' && (view === 'timeline' || view === 'bookmarks')
+  useEffect(() => {
+    if (view === 'timeline') scrollPageTop()
+  }, [activeAudienceType, view])
   useEffect(() => {
     const currentParams = new URLSearchParams(window.location.search)
     const currentPostId = currentParams.get(detailUrlParam)
@@ -1392,12 +1720,13 @@ function App() {
   return <div className="app-shell">
     <aside className="desktop-nav"><DrawerContent collections={collections} total={allPosts.length} currentView={view} copy={copy} locale={locale} onNav={nav} onSelect={select} activeId={active?.id} /></aside>
     <main className="phone-frame">
-      {view !== 'import' && <Header title={timelineHeaderTitle || copy.appName} subtitle={timelineHeader ? copy.postCount(active.posts.length, locale) : undefined} profile={timelineHeader} copy={copy} searchable={searchableView} searching={searchableView && searching} query={searchDraft} onMenu={() => setDrawer(true)} onBack={() => nav('collections')} onSearch={() => { setSearchDraft(query); setSearching(true) }} onQuery={setSearchDraft} onSubmitSearch={() => setQuery(searchDraft.trim())} onAdvancedSearch={() => setAdvancedSearchOpen(true)} onCancel={() => { setSearching(false); setAdvancedSearchOpen(false); setQuery(''); setSearchDraft(''); setAdvancedFilters(emptyAdvancedFilters) }} />}
-      {view === 'timeline' && active && <Timeline collection={active} copy={copy} locale={locale} query={query} advancedFilters={advancedFilters} bookmarks={bookmarks} onBookmark={toggleBookmark} onDetail={post => openDetail(post, active)} onMediaOpen={(post, collection, index) => setMediaViewer({ post, collection, index })} onCopy={copyToClipboard} onProfileEdit={updateProfile} />}
+      {view !== 'import' && <Header title={timelineHeaderTitle || copy.appName} subtitle={timelineSubtitle} profile={timelineHeader} copy={copy} searchable={searchableView} searching={searchableView && searching} query={searchDraft} onMenu={() => setDrawer(true)} onBack={() => activeAudienceType ? setActiveAudienceType(null) : nav('collections')} onSearch={() => { setSearchDraft(query); setSearching(true) }} onQuery={setSearchDraft} onSubmitSearch={() => setQuery(searchDraft.trim())} onAdvancedSearch={() => setAdvancedSearchOpen(true)} onCancel={() => { setSearching(false); setAdvancedSearchOpen(false); setQuery(''); setSearchDraft(''); setAdvancedFilters(emptyAdvancedFilters) }} />}
+      {view === 'timeline' && active?.dataKind === 'audience' && <AudiencePage collection={active} copy={copy} locale={locale} />}
+      {view === 'timeline' && active && active.dataKind !== 'audience' && <AccountCollectionPage collection={active} copy={copy} locale={locale} query={query} advancedFilters={advancedFilters} bookmarks={bookmarks} onBookmark={toggleBookmark} onDetail={post => openDetail(post, active)} onMediaOpen={(post, collection, index) => setMediaViewer({ post, collection, index })} onCopy={copyToClipboard} onProfileEdit={updateProfile} activeAudienceType={activeAudienceType} onAudienceSelect={setActiveAudienceType} />}
       {view === 'timeline' && !active && <EmptyState copy={copy} onImport={() => nav('import')} />}
       {view === 'collections' && <CollectionList collections={collections} copy={copy} locale={locale} onSelect={select} onRename={startRenameCollection} onDelete={setDeletingCollection} onImport={() => nav('import')} />}
       {view === 'bookmarks' && <Bookmarks items={bookmarkedItems} copy={copy} locale={locale} query={query} bookmarks={bookmarks} onBookmark={toggleBookmark} onDetail={openDetail} onMediaOpen={(post, collection, index) => setMediaViewer({ post, collection, index })} onCopy={copyToClipboard} />}
-      {view === 'import' && <ImportView copy={copy} onImport={beginImport} onBack={active ? () => nav('timeline') : undefined} onMenu={() => setDrawer(true)} />}
+      {view === 'import' && <ImportView copy={copy} existingCollections={collections} onImport={beginImport} onBack={active ? () => nav('timeline') : undefined} onMenu={() => setDrawer(true)} />}
       {view === 'settings' && <SettingsView theme={theme} language={language} font={font} appLanguage={appLanguage} copy={copy} setTheme={setTheme} setLanguage={setLanguage} setFont={setFont} onClearBookmarks={() => setConfirmingClearBookmarks(true)} />}
       {view === 'info' && infoCollection && <InfoView collections={collections} collection={infoCollection} copy={copy} locale={locale} onSelect={setInfoCollectionId} onAddPost={setAddingPostCollection} onExportCsv={exportCollectionCsv} onSaveSource={saveCollectionSource} />}
     </main>
@@ -1458,19 +1787,19 @@ function MediaItem({ media, copy, index, postUrl, onMediaOpen }: { media: Media;
   const [imageFailed, setImageFailed] = useState(false)
   const imageFallback = <span className="media-fallback-content"><Image size={28} strokeWidth={1.8} /><span>メディアを表示できません</span></span>
   if (isVideoMedia(media) && videoFailed) {
-    const content = media.posterUrl ? <img src={media.posterUrl} alt={copy.mediaAlt} /> : <span className="video-fallback-text">{copy.detail.open}</span>
+    const content = media.posterUrl ? <img src={media.posterUrl} alt={copy.mediaAlt} loading="lazy" decoding="async" /> : <span className="video-fallback-text">{copy.detail.open}</span>
     return postUrl
       ? <a className="media-item video-fallback" href={postUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{content}</a>
       : onMediaOpen
         ? <button type="button" className="media-item media-open-button video-fallback" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}>{content}</button>
         : <a className="media-item video-fallback" href={media.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{content}</a>
   }
-  if (isVideoMedia(media) && onMediaOpen) return <button type="button" className="media-item media-open-button video-media video-preview-button" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}>{media.posterUrl ? <img src={media.posterUrl} alt={copy.mediaAlt} /> : <span className="video-preview-empty" /> }<span className="media-play-indicator" aria-hidden="true"><Play size={28} fill="currentColor" /></span></button>
-  if (isVideoMedia(media)) return <span className="media-item video-media" onClick={e => e.stopPropagation()}><video poster={media.posterUrl} controls preload="auto" playsInline onError={() => setVideoFailed(true)}><source src={media.url} type={videoMimeType(media.url)} /><a href={media.url} target="_blank" rel="noreferrer">{copy.detail.open}</a></video></span>
+  if (isVideoMedia(media) && onMediaOpen) return <button type="button" className="media-item media-open-button video-media video-preview-button" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}>{media.posterUrl ? <img src={media.posterUrl} alt={copy.mediaAlt} loading="lazy" decoding="async" /> : <span className="video-preview-empty" /> }<span className="media-play-indicator" aria-hidden="true"><Play size={28} fill="currentColor" /></span></button>
+  if (isVideoMedia(media)) return <span className="media-item video-media" onClick={e => e.stopPropagation()}><video poster={media.posterUrl} controls preload="metadata" playsInline onError={() => setVideoFailed(true)}><source src={media.url} type={videoMimeType(media.url)} /><a href={media.url} target="_blank" rel="noreferrer">{copy.detail.open}</a></video></span>
   if (imageFailed && onMediaOpen) return <button type="button" className="media-item media-open-button media-fallback" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}>{imageFallback}</button>
   if (imageFailed) return <a className="media-item media-fallback" href={media.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{imageFallback}</a>
-  if (onMediaOpen) return <button type="button" className="media-item media-open-button" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}><img src={media.url} alt={copy.mediaAlt} onError={() => setImageFailed(true)} /></button>
-  return <a className="media-item" href={media.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}><img src={media.url} alt={copy.mediaAlt} onError={() => setImageFailed(true)} /></a>
+  if (onMediaOpen) return <button type="button" className="media-item media-open-button" onClick={e => { e.stopPropagation(); onMediaOpen(index) }}><img src={media.url} alt={copy.mediaAlt} loading="lazy" decoding="async" onError={() => setImageFailed(true)} /></button>
+  return <a className="media-item" href={media.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}><img src={media.url} alt={copy.mediaAlt} loading="lazy" decoding="async" onError={() => setImageFailed(true)} /></a>
 }
 
 function MediaViewer({ state, copy, locale, bookmarked, onClose, onBookmark, onCopy, onNavigate }: { state: MediaViewerState; copy: Copy; locale: string; bookmarked: boolean; onClose: () => void; onBookmark: (p: Post) => void; onCopy: (value: string, message: string) => void; onNavigate: (index: number) => void }) {
@@ -1482,7 +1811,7 @@ function MediaViewer({ state, copy, locale, bookmarked, onClose, onBookmark, onC
   const viewerVideoRef = useRef<HTMLVideoElement>(null)
   const username = state.post.username || state.collection?.accountProfile?.username
   const authorName = displayAuthorName(state.post, copy, state.collection?.accountProfile?.displayName || state.collection?.title, state.collection?.accountProfile?.username)
-  const avatarUrl = profileAvatarSrc(state.collection?.accountProfile, state.post.authorAvatarUrl)
+  const avatarUrl = postAvatarSrc(state.collection?.accountProfile, state.post, state.collection?.accountProfile?.username)
   const url = postCanonicalUrl(state.post, state.collection?.accountProfile?.username)
   const count = (n?: number) => compactNonZero(n, locale)
   const replyingTo = replyTargetUsername(state.post)
@@ -1611,7 +1940,7 @@ function SortCheckIcon() {
   return <img className="sort-check" src={`${profileSortIconBase}check.svg`} alt="" aria-hidden="true" />
 }
 
-function DrawerContent({ collections, total, currentView, copy, locale, onNav, onSelect, activeId }: { collections: Collection[]; total: number; currentView: View; copy: Copy; locale: string; onNav: (v: View) => void; onSelect: (c: Collection) => void; activeId?: string }) {
+function DrawerContentLegacy({ collections, total, currentView, copy, locale, onNav, onSelect, activeId }: { collections: Collection[]; total: number; currentView: View; copy: Copy; locale: string; onNav: (v: View) => void; onSelect: (c: Collection) => void; activeId?: string }) {
   const hasCollections = collections.length > 0
   return <div className="drawer-inner"><div className="brand"><img className="brand-logo" src={appLogoPath} alt={copy.appName} /><span>{copy.brandCounts(total, collections.length, locale)}</span></div>
     <nav className="menu-nav"><button className={currentView === 'timeline' ? 'active' : ''} onClick={() => onNav('timeline')}><NavIcon name="home" active={currentView === 'timeline'} /> {copy.nav.home}</button><button className={currentView === 'bookmarks' ? 'active' : ''} onClick={() => onNav('bookmarks')}><NavIcon name="bookmark" active={currentView === 'bookmarks'} /> {copy.nav.bookmarks}</button><button className={currentView === 'collections' ? 'active' : ''} onClick={() => onNav('collections')}><NavIcon name="layout-grid" active={currentView === 'collections'} /> {copy.nav.collections}</button><button className={currentView === 'import' ? 'active' : ''} onClick={() => onNav('import')}><NavIcon name="file-import" active={currentView === 'import'} /> {copy.nav.import}</button></nav>
@@ -1620,7 +1949,12 @@ function DrawerContent({ collections, total, currentView, copy, locale, onNav, o
   </div>
 }
 
-function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks, onBookmark, onDetail, onMediaOpen, onCopy, onProfileEdit }: { collection: Collection; copy: Copy; locale: string; query: string; advancedFilters: AdvancedSearchFilters; bookmarks: string[]; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, collection: Collection, index: number) => void; onCopy: (value: string, message: string) => void; onProfileEdit: (collection: Collection, profile: Profile) => void }) {
+function DrawerContent({ collections, total, currentView, copy, locale, onNav, onSelect, activeId }: { collections: Collection[]; total: number; currentView: View; copy: Copy; locale: string; onNav: (v: View) => void; onSelect: (c: Collection) => void; activeId?: string }) {
+  const hasCollections = collections.length > 0
+  return <div className="drawer-inner"><div className="brand"><img className="brand-logo" src={appLogoPath} alt={copy.appName} /><span>{copy.brandCounts(total, collections.length, locale)}</span></div><nav className="menu-nav"><button className={currentView === 'timeline' ? 'active' : ''} onClick={() => onNav('timeline')}><NavIcon name="home" active={currentView === 'timeline'} /> {copy.nav.home}</button><button className={currentView === 'bookmarks' ? 'active' : ''} onClick={() => onNav('bookmarks')}><NavIcon name="bookmark" active={currentView === 'bookmarks'} /> {copy.nav.bookmarks}</button><button className={currentView === 'collections' ? 'active' : ''} onClick={() => onNav('collections')}><NavIcon name="layout-grid" active={currentView === 'collections'} /> {copy.nav.collections}</button><button className={currentView === 'import' ? 'active' : ''} onClick={() => onNav('import')}><NavIcon name="file-import" active={currentView === 'import'} /> {copy.nav.import}</button></nav>{hasCollections && <div className="drawer-collections"><small>{copy.nav.collections.toUpperCase()}</small>{collections.slice(0, 6).map(collection => <button className={collection.id === activeId ? 'selected' : ''} key={collection.id} onClick={() => onSelect(collection)}><span><CollectionAvatarIcon collection={collection} /></span><b>{collectionDisplayTitle(collection)}</b><em>{numberText(collectionItemCount(collection), locale)}</em></button>)}</div>}<nav className="menu-nav bottom"><button className={currentView === 'settings' ? 'active' : ''} onClick={() => onNav('settings')}><NavIcon name="settings" active={currentView === 'settings'} /> {copy.nav.settings}</button>{hasCollections && <button className={currentView === 'info' ? 'active' : ''} onClick={() => onNav('info')}><NavIcon name="info-circle" active={currentView === 'info'} /> {copy.nav.info}</button>}</nav></div>
+}
+
+function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks, onBookmark, onDetail, onMediaOpen, onCopy, onProfileEdit, onAudienceSelect }: { collection: Collection; copy: Copy; locale: string; query: string; advancedFilters: AdvancedSearchFilters; bookmarks: string[]; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, collection: Collection, index: number) => void; onCopy: (value: string, message: string) => void; onProfileEdit: (collection: Collection, profile: Profile) => void; onAudienceSelect?: (type: AudienceType) => void }) {
   const [tab, setTab] = useState<TimelineTab>(() => savedTimelineTab(collection.id))
   const [sortMode, setSortMode] = useState<SortMode>('newest')
   const [sortOpen, setSortOpen] = useState(false)
@@ -1706,7 +2040,7 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const tabs = account ? [['posts', copy.tabs.posts], ['replies', copy.tabs.replies], ...(hasReposts ? [['reposts', copy.tabs.reposts]] : []), ['media', copy.tabs.media]] : [['posts', copy.tabs.latest], ['media', copy.tabs.media]]
   const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['media', copy.searchTabs.media]]
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
-  const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={profileAvatarSrc(collection.accountProfile, post.authorAvatarUrl)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
+  const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
   const withTimelineLoading = (action: () => void) => {
     if (tabTimer.current) window.clearTimeout(tabTimer.current)
     action()
@@ -1732,13 +2066,32 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
     setSortSubmenuOpen(false)
     setSortOpen(v => !v)
   }
-  return <section className={`screen ${searchMode ? 'search-results-screen' : ''}`}>{!searchMode && <CollectionHero collection={collection} copy={copy} locale={locale} onProfileEdit={onProfileEdit} />}
+  return <section className={`screen ${searchMode ? 'search-results-screen' : ''}`}>{!searchMode && <CollectionHero collection={collection} copy={copy} locale={locale} onProfileEdit={onProfileEdit} onAudienceSelect={onAudienceSelect} />}
     <div className="tab-area"><div className="tab-row">{searchMode ? searchTabs.map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => chooseTab(key as TimelineTab)}>{label}</button>) : tabs.map(([key, label]) => <button key={key} className={`${tab === key ? 'active' : ''} ${key === 'posts' ? 'sort-tab' : ''}`} onClick={() => key === 'posts' ? (tab === 'posts' ? togglePostsMenu() : chooseTab('posts')) : chooseTab(key as typeof tab)}>{key === 'posts' && tab === 'posts' ? <span>{label}<TabCaret /></span> : label}</button>)}</div>
       {!searchMode && sortOpen && <><button className="sort-scrim" aria-label={copy.cancel} onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }} /><div className={`sort-menu ${sortSubmenuOpen ? 'sort-menu-blocked' : ''}`}><button className={tab === 'posts' ? 'selected' : ''} onClick={() => { setTab('posts'); setSortOpen(false); setSortSubmenuOpen(false); scrollTimelineTop() }}>{copy.tabs.posts}<SortCheckIcon /></button><button className={sortSubmenuOpen ? 'active-branch' : ''} onClick={() => setSortSubmenuOpen(true)}>{copy.tabs.sort}<SortNextIcon /></button></div>{sortSubmenuOpen && <div className="sort-menu sort-submenu"><button className={sortMode === 'newest' ? 'selected' : ''} onClick={() => chooseSort('newest')}><IconClockHour4 stroke={1.5} /> {copy.tabs.newest}<SortCheckIcon /></button><button className={sortMode === 'popular' ? 'selected' : ''} onClick={() => chooseSort('popular')}><IconHeart stroke={2} /> {copy.tabs.popular}<SortCheckIcon /></button></div>}</>}
     </div>
     {!searchMode && !account && <div className="results-line">{copy.postCount(collection.posts.length, locale)}</div>}
     <div className="timeline">{tabLoading ? <div className="timeline-loading"><span /></div> : <>{renderedPosts}{visibleCount < posts.length && <div className="timeline-loading more-loading"><span /></div>}{posts.length === 0 && (searchMode ? <SearchEmpty query={deferredQuery} copy={copy} /> : <div className="no-posts">{copy.noPosts}</div>)}</>}</div>
   </section>
+}
+
+function AccountCollectionPage(props: Parameters<typeof Timeline>[0] & { activeAudienceType: AudienceType | null; onAudienceSelect: (type: AudienceType | null) => void }) {
+  const { collection, copy, locale } = props
+  const activeSection = props.activeAudienceType || 'posts'
+  const audiences = collection.audiences || {}
+  const types = (['followers', 'following', 'verified_followers'] as AudienceType[]).filter(type => audiences[type]?.length)
+  if (!types.length) return <Timeline {...props} />
+  const selectedPeople = activeSection === 'posts' ? undefined : audiences[activeSection] || []
+  const audienceCollection = activeSection === 'posts' ? undefined : {
+    ...collection,
+    dataKind: 'audience' as const,
+    audienceType: activeSection,
+    audienceOwner: collection.accountProfile?.username || collection.query,
+    people: selectedPeople
+  }
+  return audienceCollection
+    ? <AudiencePage collection={audienceCollection} copy={copy} locale={locale} />
+    : <Timeline {...props} onAudienceSelect={type => props.onAudienceSelect(type)} />
 }
 
 function SearchEmpty({ query, copy }: { query: string; copy: Copy }) {
@@ -1752,15 +2105,36 @@ const profileExternalUrl = (collection: Collection) => {
   return authorId && /^\d+$/.test(authorId) ? `https://x.com/i/user/${authorId}` : ''
 }
 
-function CollectionHero({ collection, copy, locale, onProfileEdit }: { collection: Collection; copy: Copy; locale: string; onProfileEdit: (collection: Collection, profile: Profile) => void }) {
+function CollectionHeroLegacy({ collection, copy, locale, onProfileEdit, onAudienceSelect }: { collection: Collection; copy: Copy; locale: string; onProfileEdit: (collection: Collection, profile: Profile) => void; onAudienceSelect?: (type: AudienceType) => void }) {
   const [editing, setEditing] = useState(false)
   if (collection.type !== 'account') return <div className="search-hero"><h1>{collectionDisplayTitle(collection)}</h1><p>{copy.postCount(collection.posts.length, locale)}</p></div>
   const p = collection.accountProfile
   const username = p?.username || collection.posts.find(post => post.username)?.username || (/^@[\w_]+$/.test(collection.title) ? collection.title : '')
   const hasMeta = !!(p?.website || p?.location || p?.joinedAt)
+  const followingCount = p?.followingCount ?? collection.audiences?.following?.length
+  const followersCount = p?.followersCount ?? collection.audiences?.followers?.length
   const profileUrl = profileExternalUrl(collection)
   const avatar = <img src={profileIconSrc(profileAvatarSrc(p))} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} />
-  return <div className="profile"><div className="profile-cover" style={p?.headerImageUrl ? { backgroundImage: `url(${p.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{p?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{p?.bio && <p className="bio">{p.bio}</p>}{hasMeta && <div className="profile-meta">{p?.website && <span>🔗 {p.website.replace(/^https?:\/\//, '')}</span>}{p?.location && <span>⌖ {p.location}</span>}{p?.joinedAt && <span>▣ {copy.joined(p.joinedAt)}</span>}</div>}{(p?.followingCount !== undefined || p?.followersCount !== undefined) && <div className="follow">{p?.followingCount !== undefined && <span className="follow-item"><b>{numberText(p.followingCount, locale)}</b> {copy.following}</span>}{p?.followersCount !== undefined && <span className="follow-item"><b>{numberText(p.followersCount, locale)}</b> {copy.followers}</span>}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={profile => { onProfileEdit(collection, profile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
+  return <div className="profile"><div className="profile-cover" style={p?.headerImageUrl ? { backgroundImage: `url(${p.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{p?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{p?.bio && <p className="bio">{p.bio}</p>}{hasMeta && <div className="profile-meta">{p?.website && <span>🔗 {p.website.replace(/^https?:\/\//, '')}</span>}{p?.location && <span>⌖ {p.location}</span>}{p?.joinedAt && <span>▣ {copy.joined(p.joinedAt)}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followingCount !== undefined && <span className="follow-item"><b>{compact(followingCount, locale)}</b> {copy.following}</span>}{followersCount !== undefined && <span className="follow-item"><b>{compact(followersCount, locale)}</b> {copy.followers}</span>}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={profile => { onProfileEdit(collection, profile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
+}
+
+function CollectionHero({ collection, copy, locale, onProfileEdit, onAudienceSelect }: { collection: Collection; copy: Copy; locale: string; onProfileEdit: (collection: Collection, profile: Profile) => void; onAudienceSelect?: (type: AudienceType) => void }) {
+  const [editing, setEditing] = useState(false)
+  if (collection.type !== 'account') return <div className="search-hero"><h1>{collectionDisplayTitle(collection)}</h1><p>{copy.postCount(collection.posts.length, locale)}</p></div>
+  const profile = collection.accountProfile
+  const username = profile?.username || collection.posts.find(post => post.username)?.username || (/^@[\w_]+$/.test(collection.title) ? collection.title : '')
+  const followingCount = profile?.followingCount ?? collection.audiences?.following?.length
+  const followersCount = profile?.followersCount ?? collection.audiences?.followers?.length
+  const profileUrl = profileExternalUrl(collection)
+  const avatar = <img src={profileIconSrc(profileAvatarSrc(profile))} alt="" onError={event => useDefaultProfileIcon(event.currentTarget)} />
+  const followButton = (type: 'followers' | 'following', count: number | undefined, label: string) => {
+    if (count === undefined) return null
+    return collection.audiences?.[type]?.length && onAudienceSelect
+      ? <button type="button" className="follow-item follow-link" onClick={() => onAudienceSelect(type)}><b>{compact(count, locale)}</b> {label}</button>
+      : <span className="follow-item"><b>{compact(count, locale)}</b> {label}</span>
+  }
+  const hasMeta = !!(profile?.website || profile?.location || profile?.joinedAt)
+  return <div className="profile"><div className="profile-cover" style={profile?.headerImageUrl ? { backgroundImage: `url(${profile.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{profile?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{profile?.bio && <p className="bio">{profile.bio}</p>}{hasMeta && <div className="profile-meta">{profile?.website && <span>🔗 {profile.website.replace(/^https?:\/\//, '')}</span>}{profile?.location && <span>⌖ {profile.location}</span>}{profile?.joinedAt && <span>▣ {copy.joined(profile.joinedAt)}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followButton('following', followingCount, copy.following)}{followButton('followers', followersCount, copy.followers)}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={nextProfile => { onProfileEdit(collection, nextProfile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
 }
 
 function ProfileEditDialog({ collection, copy, onSave, onCancel }: { collection: Collection; copy: Copy; onSave: (profile: Profile) => void; onCancel: () => void }) {
@@ -1971,7 +2345,7 @@ function ArticleCard({ post }: { post: Post }) {
   const body = articleExcerpt(article?.body || postTextWithoutArticleUrl(post))
   if (!title && !body && !hero) return null
   return <div className="article-card">
-    {hero && <div className="article-card-image"><img src={hero.url} alt="" /><span>X 記事</span></div>}
+    {hero && <div className="article-card-image"><img src={hero.url} alt="" loading="lazy" decoding="async" /><span>X 記事</span></div>}
     <div className="article-card-body">
       {title && <h3>{title}</h3>}
       {body && <p>{body}</p>}
@@ -2008,7 +2382,15 @@ function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayNa
   return <article className={`post ${post.repliedPost ? 'thread-post' : ''}`} onClick={() => onDetail(post)}>{post.repliedPost && <ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} />}{currentPost}</article>
 }
 
-function CollectionList({ collections, copy, locale, onSelect, onRename, onDelete, onImport }: { collections: Collection[]; copy: Copy; locale: string; onSelect: (c: Collection) => void; onRename: (c: Collection) => void; onDelete: (c: Collection) => void; onImport: () => void }) { return <section className="screen list-screen">{collections.length ? (['account', 'keyword', 'hashtag'] as CollectionType[]).map(type => { const group = collections.filter(c => c.type === type); return group.length ? <div className="collection-group" key={type}><small>{copy.labels[type].toUpperCase()}</small>{group.map(c => <div key={c.id} className="collection-row"><button className="collection-main" onClick={() => onSelect(c)}><div className="collection-icon"><CollectionAvatarIcon collection={c} /></div><span><b>{collectionDisplayTitle(c)}</b><em>{copy.postCount(c.posts.length, locale)}</em></span><ChevronLeft size={18} className="arrow" /></button><div className="collection-actions"><button className="collection-rename" onClick={() => onRename(c)}>{copy.renameCollection}</button><button className="collection-delete" onClick={() => onDelete(c)}>{copy.settings.delete}</button></div></div>)}</div> : null }) : <EmptyState copy={copy} onImport={onImport} />}</section> }
+function CollectionListLegacy({ collections, copy, locale, onSelect, onRename, onDelete, onImport }: { collections: Collection[]; copy: Copy; locale: string; onSelect: (c: Collection) => void; onRename: (c: Collection) => void; onDelete: (c: Collection) => void; onImport: () => void }) { return <section className="screen list-screen">{collections.length ? (['account', 'keyword', 'hashtag'] as CollectionType[]).map(type => { const group = collections.filter(c => c.type === type); return group.length ? <div className="collection-group" key={type}><small>{copy.labels[type].toUpperCase()}</small>{group.map(c => <div key={c.id} className="collection-row"><button className="collection-main" onClick={() => onSelect(c)}><div className="collection-icon"><CollectionAvatarIcon collection={c} /></div><span><b>{collectionDisplayTitle(c)}</b><em>{copy.postCount(c.posts.length, locale)}</em></span><ChevronLeft size={18} className="arrow" /></button><div className="collection-actions"><button className="collection-rename" onClick={() => onRename(c)}>{copy.renameCollection}</button><button className="collection-delete" onClick={() => onDelete(c)}>{copy.settings.delete}</button></div></div>)}</div> : null }) : <EmptyState copy={copy} onImport={onImport} />}</section> }
+function CollectionList({ collections, copy, locale, onSelect, onRename, onDelete, onImport }: { collections: Collection[]; copy: Copy; locale: string; onSelect: (c: Collection) => void; onRename: (c: Collection) => void; onDelete: (c: Collection) => void; onImport: () => void }) {
+  const normalCollections = collections.filter(collection => collection.dataKind !== 'audience')
+  const groups: { key: string; label: string; items: Collection[] }[] = (['account', 'keyword', 'hashtag'] as CollectionType[]).map(type => ({ key: type, label: copy.labels[type].toUpperCase(), items: normalCollections.filter(collection => collection.type === type) }))
+  const audienceItems = collections.filter(collection => collection.dataKind === 'audience')
+  if (audienceItems.length) groups.unshift({ key: 'audience', label: copy.import.audienceListGroup.toUpperCase(), items: audienceItems })
+  return <section className="screen list-screen">{collections.length ? groups.map(group => group.items.length ? <div className="collection-group" key={group.key}><small>{group.label}</small>{group.items.map(collection => <div key={collection.id} className="collection-row"><button className="collection-main" onClick={() => onSelect(collection)}><div className="collection-icon"><CollectionAvatarIcon collection={collection} /></div><span><b>{collectionDisplayTitle(collection)}</b><em>{collectionCountLabel(collection, copy, locale)}</em></span><ChevronLeft size={18} className="arrow" /></button><div className="collection-actions"><button className="collection-rename" onClick={() => onRename(collection)}>{copy.renameCollection}</button><button className="collection-delete" onClick={() => onDelete(collection)}>{copy.settings.delete}</button></div></div>)}</div> : null) : <EmptyState copy={copy} onImport={onImport} />}</section>
+}
+
 function Bookmarks({ items, copy, locale, query, bookmarks, onBookmark, onDetail, onMediaOpen, onCopy }: { items: { post: Post; collection: Collection }[]; copy: Copy; locale: string; query: string; bookmarks: string[]; onBookmark: (p: Post) => void; onDetail: (p: Post, collection: Collection) => void; onMediaOpen: (post: Post, collection: Collection, index: number) => void; onCopy: (value: string, message: string) => void }) {
   const [visibleCount, setVisibleCount] = useState(timelinePageSize)
   const deferredQuery = useDeferredValue(query)
@@ -2027,44 +2409,172 @@ function Bookmarks({ items, copy, locale, query, bookmarks, onBookmark, onDetail
     window.addEventListener('scroll', loadMore, { passive: true })
     return () => window.removeEventListener('scroll', loadMore)
   }, [filtered.length, visibleCount])
-  return <section className="screen"><div className="bookmark-count">{copy.postCount(filtered.length, locale)}</div>{filtered.slice(0, visibleCount).map(({ post, collection }) => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={profileAvatarSrc(collection.accountProfile, post.authorAvatarUrl)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={post => onDetail(post, collection)} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />)}{visibleCount < filtered.length && <div className="timeline-loading more-loading"><span /></div>}{!filtered.length && <div className="no-posts">{copy.savedEmpty}</div>}</section>
+  return <section className="screen"><div className="bookmark-count">{copy.postCount(filtered.length, locale)}</div>{filtered.slice(0, visibleCount).map(({ post, collection }) => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={post => onDetail(post, collection)} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />)}{visibleCount < filtered.length && <div className="timeline-loading more-loading"><span /></div>}{!filtered.length && <div className="no-posts">{copy.savedEmpty}</div>}</section>
 }
 
-function ImportView({ copy, onImport, onBack, onMenu }: { copy: Copy; onImport: (f: File, choice?: CollectionType, title?: string) => Promise<void>; onBack?: () => void; onMenu?: () => void }) {
-  const [file, setFile] = useState<File | null>(null)
+function AudiencePageLegacyOld({ collection, copy, locale }: { collection: Collection; copy: Copy; locale: string }) {
+  const [search, setSearch] = useState('')
+  const users = collection.people || []
+  const needle = search.trim().replace(/^@/, '').toLocaleLowerCase()
+  const filtered = users.filter(user => !needle || `${user.name} ${user.username} ${user.bio || ''}`.toLocaleLowerCase().includes(needle))
+  return <section className="screen audience-screen"><div className="audience-toolbar"><span>{numberText(filtered.length, locale)} {copy.import.audienceUsers}</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder={copy.import.audienceSearch} aria-label={copy.import.audienceSearch} /></div>{filtered.length ? <div className="audience-list">{filtered.map((user, index) => <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}<span>@{user.username.replace(/^@/, '')}</span></div>{user.bio && <p>{user.bio}</p>}<div className="audience-user-meta">{user.location && <span>{user.location}</span>}{user.followersCount !== undefined && <span>{numberText(user.followersCount, locale)} · {copy.import.audienceFollowers}</span>}{user.followingCount !== undefined && <span>{numberText(user.followingCount, locale)} · {copy.import.audienceFollowing}</span>}</div></div><a className="audience-open" href={user.profileUrl || `https://x.com/${user.username.replace(/^@/, '')}`} target="_blank" rel="noreferrer" aria-label={`@${user.username}`}><ExternalLink size={18} /></a></article>)}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
+}
+
+function AudiencePageLegacy({ collection, copy, locale }: { collection: Collection; copy: Copy; locale: string }) {
+  const users = collection.people || []
+  return <section className="screen audience-screen">{users.length ? <div className="audience-list">{users.map((user, index) => <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}<span>@{user.username.replace(/^@/, '')}</span></div>{user.bio && <p>{user.bio}</p>}<div className="audience-user-meta">{user.location && <span>{user.location}</span>}{user.followersCount !== undefined && <span>{numberText(user.followersCount, locale)} · {copy.import.audienceFollowers}</span>}{user.followingCount !== undefined && <span>{numberText(user.followingCount, locale)} · {copy.import.audienceFollowing}</span>}</div></div><a className="audience-open" href={user.profileUrl || `https://x.com/${user.username.replace(/^@/, '')}`} target="_blank" rel="noreferrer" aria-label={`@${user.username}`}><ExternalLink size={18} /></a></article>)}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
+}
+
+function AudiencePage({ collection, copy, locale }: { collection: Collection; copy: Copy; locale: string }) {
+  const users = collection.people || []
+  return <section className="screen audience-screen">{users.length ? <div className="audience-list">{users.map((user, index) => <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}</div><span className="audience-handle">@{user.username.replace(/^@/, '')}</span>{user.bio && <p>{renderProfileMentions(user.bio, `audience-${user.id || user.username}`)}</p>}</div></article>)}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
+}
+
+function ImportViewLegacy({ copy, existingCollections, onImport, onBack, onMenu }: { copy: Copy; existingCollections: Collection[]; onImport: (files: File[], choice?: CollectionType, title?: string, targetCollectionId?: string, audienceType?: AudienceType, audienceOwner?: string) => Promise<void>; onBack?: () => void; onMenu?: () => void }) {
+  const [files, setFiles] = useState<File[]>([])
+  const [previewCollections, setPreviewCollections] = useState<Collection[]>([])
   const [kind, setKind] = useState<CollectionType>('account')
   const [title, setTitle] = useState('')
+  const [audienceType, setAudienceType] = useState<AudienceType | ''>('')
+  const [audienceOwner, setAudienceOwner] = useState('')
+  const [targetCollectionId, setTargetCollectionId] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const pick = (f?: File) => {
-    if (!f) return
-    setFile(f)
+  const isAudience = previewCollections.some(collection => collection.dataKind === 'audience')
+  const matchingCollections = previewCollections.length
+    ? existingCollections.filter(collection => isAudience
+      ? collection.dataKind === 'audience' && audienceType !== '' && audienceOwner.trim() !== '' && importMergeError([{ ...previewCollections[0], audienceType, audienceOwner }, collection]) === null
+      : collection.dataKind !== 'audience' && collection.type === kind && importMergeError([...previewCollections, collection]) === null)
+    : []
+  const pick = (fileList?: FileList | null) => {
+    const selectedFiles = fileList ? [...fileList] : []
+    if (!selectedFiles.length) return
+    setFiles(selectedFiles)
+    setPreviewCollections([])
+    setTargetCollectionId('')
+    setAudienceType('')
+    setAudienceOwner('')
     setError('')
     // ファイル内容を先に解析し、共通ハッシュタグを含む検索データは
     // キーワードとして扱う。解析に失敗した場合は従来どおりアカウントを初期値にする。
-    void importFile(f)
-      .then(result => setKind(result.collection.type === 'account' ? 'account' : 'keyword'))
+    void Promise.all(selectedFiles.map(importFile))
+      .then(results => {
+        const importedCollections = results.map(result => result.collection)
+        const hasAudience = importedCollections.some(collection => collection.dataKind === 'audience')
+        if (hasAudience && importedCollections.some(collection => collection.dataKind !== 'audience')) {
+          setError(copy.import.mixedTypesError)
+          return
+        }
+        if (hasAudience) {
+          const audienceTypes = [...new Set(importedCollections.map(collection => collection.audienceType).filter((value): value is AudienceType => !!value))]
+          const owners = [...new Set(importedCollections.map(collection => collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase()).filter((value): value is string => !!value))]
+          if (audienceTypes.length > 1) { setError(copy.import.audienceTypeMismatch); return }
+          if (owners.length > 1) { setError(copy.import.audienceOwnerMismatch); return }
+          setPreviewCollections(importedCollections)
+          setKind('account')
+          setAudienceType(audienceTypes[0] || '')
+          setAudienceOwner(importedCollections.find(collection => collection.audienceOwner)?.audienceOwner || '')
+          const matches = existingCollections.filter(collection => collection.dataKind === 'audience' && audienceTypes[0] && owners[0] && collection.audienceType === audienceTypes[0] && collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() === owners[0])
+          if (matches.length === 1) setTargetCollectionId(matches[0].id)
+          return
+        }
+        const mergeError = importMergeError(importedCollections)
+        if (mergeError) {
+          setError(copy.import[mergeError])
+          return
+        }
+        const nextKind = results[0].collection.type === 'account' ? 'account' : 'keyword'
+        const matches = existingCollections.filter(collection => collection.dataKind !== 'audience' && collection.type === nextKind && importMergeError([...importedCollections, collection]) === null)
+        setPreviewCollections(importedCollections)
+        setKind(nextKind)
+        if (matches.length === 1) setTargetCollectionId(matches[0].id)
+      })
       .catch(() => setKind('account'))
   }
   useEffect(() => {
     const input = document.querySelector<HTMLInputElement>('.drop-zone input[type="file"]')
     if (input) input.accept = '.csv,.xml,.json,.xlsx,.xls,text/csv,text/xml,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'
     const formats = document.querySelector<HTMLElement>('.drop-zone > span:last-child')
-    if (formats && !file) formats.textContent = 'CSV / XML / JSON / XLSX'
-  }, [file])
+    if (formats && !files.length) formats.textContent = 'CSV / XML / JSON / XLSX（複数選択可）'
+  }, [files])
   useEffect(() => {
     const select = document.querySelector<HTMLSelectElement>('.import-options select')
     select?.querySelector('option[value="hashtag"]')?.remove()
-  }, [file, kind])
+  }, [files, kind])
   const submit = async () => {
-    if (!file) return
+    if (!files.length) return
+    if (isAudience && (!audienceType || !audienceOwner.trim())) { setError(copy.import.audienceRequired); return }
     setLoading(true)
-    try { await onImport(file, kind === 'hashtag' ? 'keyword' : kind, title) }
+    try { await onImport(files, kind === 'hashtag' ? 'keyword' : kind, title, matchingCollections.some(collection => collection.id === targetCollectionId) ? targetCollectionId : undefined, audienceType || undefined, audienceOwner) }
     catch (e) { setError(e instanceof Error ? e.message : copy.import.failure) }
     finally { setLoading(false) }
   }
   const leftAction = onBack || onMenu
-  return <section className="import-screen" aria-busy={loading}>{loading && <div className="import-loading-layer" role="status" aria-live="polite"><span className="loading-spinner" aria-hidden="true" /><b>{copy.import.loading}</b></div>}<header className="header"><button className="icon-button" onClick={leftAction} disabled={!leftAction} aria-label={onBack ? copy.detail.back : copy.menu}>{onBack ? <ChevronLeft /> : <Menu />}</button><strong className="header-title">{copy.titles.import}</strong><span /></header><div className="import-content"><div className="import-intro"><div className="import-icon"><FileUp /></div><h1>{copy.import.title}</h1><p>{copy.import.body}</p></div><label className="drop-zone"><input type="file" accept=".csv,.xml,.json,text/csv,text/xml,application/json" onChange={e => pick(e.target.files?.[0])} />{file ? <><b>{file.name}</b><span>{(file.size / 1024).toFixed(1)} KB · {copy.import.changeFile}</span></> : <><strong>＋</strong><b>{copy.import.chooseFile}</b><span>CSV / XML / JSON</span></>}</label><div className="download-tools" aria-label={copy.import.downloadToolsTitle}><span>{copy.import.downloadToolsTitle}</span><div><a href="/downloads/fetch_x_api.py" download>{copy.import.downloadPython}</a></div></div>{file && <div className="import-options"><label>{copy.import.kind}<select value={kind} onChange={e => setKind(e.target.value as CollectionType)}><option value="account">{copy.labels.account}</option><option value="keyword">{copy.labels.keyword}</option><option value="hashtag">{copy.labels.hashtag}</option></select></label><label>{copy.import.titleLabel}<input value={title} onChange={e => setTitle(e.target.value)} placeholder={copy.import.titlePlaceholder} /></label></div>}{error && <p className="error">{error}</p>}<button className="primary-button" disabled={!file || loading} onClick={submit}>{loading ? copy.import.loading : copy.import.submit}</button><p className="privacy">{copy.import.privacy}</p><details className="import-sources"><summary>{copy.import.sourcesTitle}</summary><p>{copy.import.sourcesLead}</p><ul className="import-source-list"><li><a href="https://developer.x.com/en/docs/x-api" target="_blank" rel="noreferrer">{copy.import.sourceOfficialTitle}</a><em>{copy.import.sourceOfficialBody}</em></li><li><a href="https://github.com/ha-3-et/xporter-extension" target="_blank" rel="noreferrer">{copy.import.sourceXporterTitle}</a><em>{copy.import.sourceXporterBody}</em></li><li><b>{copy.import.sourceManualTitle}</b><em>{copy.import.sourceManualBody}</em></li></ul></details></div></section>
+  return <section className="import-screen" aria-busy={loading}>{loading && <div className="import-loading-layer" role="status" aria-live="polite"><span className="loading-spinner" aria-hidden="true" /><b>{copy.import.loading}</b></div>}<header className="header"><button className="icon-button" onClick={leftAction} disabled={!leftAction} aria-label={onBack ? copy.detail.back : copy.menu}>{onBack ? <ChevronLeft /> : <Menu />}</button><strong className="header-title">{copy.titles.import}</strong><span /></header><div className="import-content"><div className="import-intro"><div className="import-icon"><FileUp /></div><h1>{copy.import.title}</h1><p>{copy.import.body}</p></div><label className="drop-zone"><input type="file" accept=".csv,.xml,.json,.xlsx,.xls,text/csv,text/xml,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple onChange={e => pick(e.target.files)} />{files.length > 0 ? <><b>{files.map(selected => selected.name).join(", ")}</b><span>{(files.reduce((total, selected) => total + selected.size, 0) / 1024).toFixed(1)} KB · {copy.import.changeFile}</span></> : <><strong>＋</strong><b>{copy.import.chooseFile}</b><span>CSV / XML / JSON / XLSX（複数選択可）</span></>}</label><div className="download-tools" aria-label={copy.import.downloadToolsTitle}><span>{copy.import.downloadToolsTitle}</span><div><a href="/downloads/fetch_x_api.py" download>{copy.import.downloadPython}</a></div></div>{files.length > 0 && <div className="import-options"><label>{copy.import.kind}<select value={kind} onChange={e => setKind(e.target.value as CollectionType)}><option value="account">{copy.labels.account}</option><option value="keyword">{copy.labels.keyword}</option><option value="hashtag">{copy.labels.hashtag}</option></select></label><label>{copy.import.titleLabel}<input value={title} onChange={e => setTitle(e.target.value)} placeholder={copy.import.titlePlaceholder} /></label>{matchingCollections.length > 0 && <label>{copy.import.mergeTarget}<select value={targetCollectionId} onChange={e => setTargetCollectionId(e.target.value)}><option value="">{copy.import.createNewCollection}</option>{matchingCollections.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>}</div>}{error && <p className="error">{error}</p>}<button className="primary-button" disabled={!files.length || loading || !!error} onClick={submit}>{loading ? copy.import.loading : copy.import.submit}</button><p className="privacy">{copy.import.privacy}</p><details className="import-sources"><summary>{copy.import.sourcesTitle}</summary><p>{copy.import.sourcesLead}</p><ul className="import-source-list"><li><a href="https://developer.x.com/en/docs/x-api" target="_blank" rel="noreferrer">{copy.import.sourceOfficialTitle}</a><em>{copy.import.sourceOfficialBody}</em></li><li><a href="https://github.com/ha-3-et/xporter-extension" target="_blank" rel="noreferrer">{copy.import.sourceXporterTitle}</a><em>{copy.import.sourceXporterBody}</em></li><li><b>{copy.import.sourceManualTitle}</b><em>{copy.import.sourceManualBody}</em></li></ul></details></div></section>
+}
+
+function ImportView({ copy, existingCollections, onImport, onBack, onMenu }: { copy: Copy; existingCollections: Collection[]; onImport: (files: File[], choice?: CollectionType, title?: string, targetCollectionId?: string, audienceType?: AudienceType, audienceOwner?: string) => Promise<void>; onBack?: () => void; onMenu?: () => void }) {
+  const [files, setFiles] = useState<File[]>([])
+  const [preview, setPreview] = useState<Collection[]>([])
+  const [kind, setKind] = useState<CollectionType>('account')
+  const [title, setTitle] = useState('')
+  const [audienceType, setAudienceType] = useState<AudienceType | ''>('')
+  const [audienceOwner, setAudienceOwner] = useState('')
+  const [targetId, setTargetId] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  useEffect(() => {
+    const select = document.querySelector<HTMLSelectElement>('.import-options select')
+    select?.querySelector('option[value="hashtag"]')?.remove()
+  }, [files, kind])
+  const isAudience = preview.some(collection => collection.dataKind === 'audience')
+  const audienceTypes = new Set(preview.map(collection => collection.audienceType).filter((value): value is AudienceType => !!value))
+  useEffect(() => {
+    const select = document.querySelector<HTMLSelectElement>('.import-options select')
+    if (select && isAudience && audienceTypes.size > 1) {
+      select.disabled = true
+      const placeholder = select.querySelector<HTMLOptionElement>('option[value=""]')
+      if (placeholder) placeholder.textContent = copy.import.audienceMultipleTypes
+    }
+  }, [copy.import.audienceMultipleTypes, isAudience, audienceTypes.size])
+  const matches = preview.length ? existingCollections.filter(collection => isAudience
+    ? !!audienceOwner.trim() && (collection.dataKind === 'audience'
+      ? audienceTypes.size === 1 && importMergeError([...preview.map(item => ({ ...item, audienceType: item.audienceType || audienceType || undefined, audienceOwner: item.audienceOwner || audienceOwner })), collection]) === null
+      : collection.type === 'account' && collectionAccountIdentity(collection) === audienceOwner.trim().replace(/^@/, '').toLowerCase())
+    : collection.dataKind !== 'audience' && collection.type === kind && importMergeError([...preview, collection]) === null) : []
+  const pick = (list: FileList | null) => {
+    const selected = list ? [...list] : []
+    if (!selected.length) return
+    setFiles(selected); setPreview([]); setTargetId(''); setAudienceType(''); setAudienceOwner(''); setError('')
+    void Promise.all(selected.map(importFile)).then(results => {
+      const rows = results.map(result => result.collection)
+      const audience = rows.some(collection => collection.dataKind === 'audience')
+      if (audience && rows.some(collection => collection.dataKind !== 'audience')) { setError(copy.import.mixedTypesError); return }
+      if (audience) {
+        const types = [...new Set(rows.map(collection => collection.audienceType).filter((value): value is AudienceType => !!value))]
+        const owners = [...new Set(rows.map(collection => collection.audienceOwner?.replace(/^@/, '').toLowerCase()).filter((value): value is string => !!value))]
+        if (owners.length > 1) { setError(copy.import.audienceOwnerMismatch); return }
+        setPreview(rows); setAudienceType(types.length === 1 ? types[0] : ''); setAudienceOwner(rows.find(collection => collection.audienceOwner)?.audienceOwner || '')
+        return
+      }
+      const issue = importMergeError(rows)
+      if (issue) { setError(copy.import[issue]); return }
+      const nextKind = rows[0].type === 'account' ? 'account' : 'keyword'
+      setPreview(rows); setKind(nextKind)
+      const compatible = existingCollections.filter(collection => collection.dataKind !== 'audience' && collection.type === nextKind && importMergeError([...rows, collection]) === null)
+      if (compatible.length === 1) setTargetId(compatible[0].id)
+    }).catch(() => setError(copy.import.failure))
+  }
+  const submit = async () => {
+    if (!files.length) return
+    if (isAudience && ((!audienceType && preview.some(collection => !collection.audienceType)) || !audienceOwner.trim())) { setError(copy.import.audienceRequired); return }
+    setLoading(true)
+    try { await onImport(files, kind, title, matches.some(collection => collection.id === targetId) ? targetId : undefined, audienceType || undefined, audienceOwner) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : copy.import.failure) }
+    finally { setLoading(false) }
+  }
+  const leftAction = onBack || onMenu
+  return <section className="import-screen" aria-busy={loading}>{loading && <div className="import-loading-layer" role="status"><span className="loading-spinner" /><b>{copy.import.loading}</b></div>}<header className="header"><button className="icon-button" onClick={leftAction} disabled={!leftAction} aria-label={onBack ? copy.detail.back : copy.menu}>{onBack ? <ChevronLeft /> : <Menu />}</button><strong className="header-title">{copy.titles.import}</strong><span /></header><div className="import-content"><div className="import-intro"><div className="import-icon"><FileUp /></div><h1>{copy.import.title}</h1><p>{copy.import.body}</p></div><label className="drop-zone"><input type="file" accept=".csv,.xml,.json,.xlsx,.xls" multiple onChange={event => pick(event.target.files)} />{files.length ? <><b>{files.map(file => file.name).join(', ')}</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024).toFixed(1)} KB · {copy.import.changeFile}</span></> : <><strong>⇧</strong><b>{copy.import.chooseFile}</b><span>CSV / XML / JSON / XLSX（複数選択可）</span></>}</label>{files.length > 0 && <div className="import-options">{isAudience ? <><label>{copy.import.audienceType}<select value={audienceType} onChange={event => setAudienceType(event.target.value as AudienceType | '')}><option value="">—</option><option value="followers">{copy.import.audienceFollowers}</option><option value="following">{copy.import.audienceFollowing}</option><option value="verified_followers">{copy.import.audienceVerifiedFollowers}</option></select></label><label>{copy.import.audienceOwner}<input value={audienceOwner} onChange={event => setAudienceOwner(event.target.value)} placeholder={copy.import.audienceOwnerPlaceholder} /></label></> : <label>{copy.import.kind}<select value={kind} onChange={event => setKind(event.target.value as CollectionType)}><option value="account">{copy.labels.account}</option><option value="keyword">{copy.labels.keyword}</option><option value="hashtag">{copy.labels.hashtag}</option></select></label>}<label>{copy.import.titleLabel}<input value={title} onChange={event => setTitle(event.target.value)} placeholder={copy.import.titlePlaceholder} /></label>{matches.length > 0 && <label>{copy.import.mergeTarget}<select value={targetId} onChange={event => setTargetId(event.target.value)}><option value="">{copy.import.createNewCollection}</option>{matches.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>}</div>}{error && <p className="error">{error}</p>}<button className="primary-button" disabled={!files.length || loading || !!error} onClick={submit}>{loading ? copy.import.loading : copy.import.submit}</button><p className="privacy">{copy.import.privacy}</p><details className="import-sources"><summary>{copy.import.sourcesTitle}</summary><p>{copy.import.sourcesLead}</p><ul className="import-source-list"><li><a href="https://developer.x.com/en/docs/x-api" target="_blank" rel="noreferrer">{copy.import.sourceOfficialTitle}</a><em>{copy.import.sourceOfficialBody}</em></li><li><a href="https://github.com/ha-3-et/xporter-extension" target="_blank" rel="noreferrer">{copy.import.sourceXporterTitle}</a><em>{copy.import.sourceXporterBody}</em></li></ul></details></div></section>
 }
 
 function SettingsView({ theme, language, font, appLanguage, copy, setTheme, setLanguage, setFont, onClearBookmarks }: { theme: Theme; language: LanguageSetting; font: FontSetting; appLanguage: AppLanguage; copy: Copy; setTheme: (t: Theme) => void; setLanguage: (t: LanguageSetting) => void; setFont: (t: FontSetting) => void; onClearBookmarks: () => void }) {
@@ -2119,16 +2629,16 @@ function InfoView({ collections, collection, copy, locale, onSelect, onAddPost, 
     setSourceLoaded(true)
   }
   return <section className="screen info-screen">
-    <label className="info-selector"><span>{copy.infoLabels.target}</span><select value={collection.id} onChange={e => onSelect(e.target.value)}>{collections.map(item => <option key={item.id} value={item.id}>{collectionDisplayTitle(item)}（{numberText(item.posts.length, locale)}）</option>)}</select></label>
+    <label className="info-selector"><span>{copy.infoLabels.target}</span><select value={collection.id} onChange={e => onSelect(e.target.value)}>{collections.map(item => <option key={item.id} value={item.id}>{collectionDisplayTitle(item)}（{numberText(collectionItemCount(item), locale)}）</option>)}</select></label>
     <InfoRow label={copy.infoLabels.collection} value={collectionDisplayTitle(collection)} />
     <InfoRow label={copy.infoLabels.type} value={copy.labels[collection.type]} />
-    <InfoRow label={copy.infoLabels.posts} value={numberText(collection.posts.length, locale)} />
+    <InfoRow label={collection.dataKind === 'audience' ? copy.import.audienceListGroup : copy.infoLabels.posts} value={numberText(collectionItemCount(collection), locale)} />
     <InfoRow label={copy.infoLabels.period} value={dates.length ? `${absoluteDateText(dates[0], locale)} 〜 ${absoluteDateText(dates.at(-1)!, locale)}` : '—'} />
     <InfoRow label={copy.infoLabels.source} value={collection.sourceName} />
     <InfoRow label={copy.infoLabels.imported} value={dateText(collection.importedAt, locale)} />
     <InfoRow label={copy.infoLabels.format} value={collection.sourceFormat} />
     <div className="info-actions">
-      <button className="primary-button" onClick={() => onAddPost(collection)}>{copy.infoActions.addPost}</button>
+      {collection.dataKind !== 'audience' && <button className="primary-button" onClick={() => onAddPost(collection)}>{copy.infoActions.addPost}</button>}
       <button className="secondary-button" onClick={() => onExportCsv(collection)}>{copy.infoActions.exportCsv}</button>
     </div>
     <section className="source-editor">
@@ -2386,8 +2896,8 @@ function PostDetail({ post, collection, copy, locale, bookmarked, onBack, onBook
   const isArticle = !!article
   return <div className={`detail ${isArticle ? 'article-detail' : ''}`}><header className="header detail-header"><button className="icon-button detail-back" onClick={onBack} aria-label={copy.detail.back}><BackIcon /></button><strong className="header-title">{isArticle ? '記事' : copy.detail.title}</strong>{isArticle && article?.url ? <a className="icon-button" href={article.url} target="_blank" rel="noreferrer" aria-label={copy.postMenu.openUrl}><ExternalLink size={20} /></a> : <span />}</header><div className="detail-content">
     {isArticle
-      ? <ArticleDetailPost post={post} collection={collection} copy={copy} locale={locale} avatarUrl={profileAvatarSrc(collection?.accountProfile, post.authorAvatarUrl)} fallbackDisplayName={collection?.accountProfile?.displayName || collection?.title} fallbackUsername={collection?.accountProfile?.username} bookmarked={bookmarked} onBookmark={onBookmark} onCopy={onCopy} />
-      : <DetailPost post={post} collection={collection} copy={copy} locale={locale} avatarUrl={profileAvatarSrc(collection?.accountProfile, post.authorAvatarUrl)} fallbackDisplayName={collection?.accountProfile?.displayName || collection?.title} fallbackUsername={collection?.accountProfile?.username} bookmarked={bookmarked} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={onMediaOpen} onCopy={onCopy} />}
+      ? <ArticleDetailPost post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection?.accountProfile, post, collection?.accountProfile?.username)} fallbackDisplayName={collection?.accountProfile?.displayName || collection?.title} fallbackUsername={collection?.accountProfile?.username} bookmarked={bookmarked} onBookmark={onBookmark} onCopy={onCopy} />
+      : <DetailPost post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection?.accountProfile, post, collection?.accountProfile?.username)} fallbackDisplayName={collection?.accountProfile?.displayName || collection?.title} fallbackUsername={collection?.accountProfile?.username} bookmarked={bookmarked} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={onMediaOpen} onCopy={onCopy} />}
   </div></div>
 }
 

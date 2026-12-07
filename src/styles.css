@@ -442,15 +442,24 @@ button:disabled:hover {
 .follow {
   margin: 12px 16px;
   display: flex;
-  gap: 5px;
+  gap: 20px;
 }
 .follow b {
-  color: inherit;
+  color: rgb(15, 20, 25);
   margin-left: 8px;
 }
 .follow b:first-child {
   margin-left: 0;
 }
+.follow-link {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.follow-link:hover { text-decoration: underline; }
 @media (max-width: 520px) {
   .profile {
     --profile-cover-height: 128px;
@@ -1999,6 +2008,20 @@ button:disabled:hover {
 .list-screen {
   padding: 18px 16px;
 }
+.audience-screen { min-height: calc(100vh - 60px); }
+.audience-back { display: inline-flex; align-items: center; gap: 5px; margin: 8px 12px; padding: 8px; color: var(--text); background: transparent; border: 0; font: inherit; cursor: pointer; }
+.audience-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.audience-toolbar input { width: min(320px, 65%); padding: 9px 12px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
+.audience-list { display: flex; flex-direction: column; }
+.audience-user { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.audience-user > img { width: 44px; height: 44px; flex: 0 0 44px; object-fit: cover; border-radius: 50%; background: var(--surface-muted); }
+.audience-user-info { min-width: 0; flex: 1; }
+.audience-user-heading { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.audience-user-heading b { color: var(--text); }
+.audience-handle, .audience-user-meta { display: block; color: var(--muted); font-size: 13px; }
+.audience-verified { color: #1d9bf0; font-weight: 700; }
+.audience-user-info p { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.audience-user-meta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
 .collection-group {
   margin-bottom: 26px;
 }
