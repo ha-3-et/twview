@@ -423,6 +423,27 @@ const profileAvatarUrlCandidates = (profile: Profile | undefined, primary?: stri
   profile?.avatarUrl,
   ...(profile?.avatarUrlFallbacks || []).map(candidate => typeof candidate === 'string' ? candidate : candidate.url)
 ].map(url => url?.trim()).filter((url, index, urls): url is string => !!url && urls.indexOf(url) === index)
+const collectionAvatarCandidates = (collection: Collection) => {
+  if (collection.type !== 'account') return []
+  const profile = collection.accountProfile
+  const username = profile?.username || collection.posts.find(post => post.username)?.username
+  const postUrls = [...collection.posts]
+    .filter(post => sameHandle(post.username, username))
+    .sort((a, b) => (b.authorAvatarUrlCapturedAt || 0) - (a.authorAvatarUrlCapturedAt || 0))
+    .flatMap(post => [post.authorAvatarUrl, ...(post.authorAvatarUrlFallbacks || []).map(candidate => typeof candidate === 'string' ? candidate : candidate.url)])
+  return [...new Set([...profileAvatarUrlCandidates(profile, profileAvatarSrc(profile)), ...postUrls.map(url => url?.trim()).filter((url): url is string => !!url)])]
+}
+const collectionAvatarSrc = (collection: Collection) => collectionAvatarCandidates(collection)[0]
+const useCollectionAvatarFallback = (image: HTMLImageElement, collection: Collection) => {
+  const urls = collectionAvatarCandidates(collection)
+  const nextIndex = Number(image.dataset.avatarFallbackIndex || '0') + 1
+  if (nextIndex < urls.length) {
+    image.dataset.avatarFallbackIndex = String(nextIndex)
+    image.src = urls[nextIndex]
+    return
+  }
+  useDefaultProfileIcon(image)
+}
 const useProfileAvatarFallback = (image: HTMLImageElement, profile: Profile | undefined, primary?: string) => {
   const urls = profileAvatarUrlCandidates(profile, primary)
   const nextIndex = Number(image.dataset.avatarFallbackIndex || '0') + 1
@@ -1879,8 +1900,8 @@ function CollectionTypeIcon({ type }: { type: CollectionType }) {
 }
 
 function CollectionAvatarIcon({ collection }: { collection: Collection }) {
-  const avatarUrl = collection.type === 'account' ? profileAvatarSrc(collection.accountProfile) : ''
-  if (avatarUrl) return <img className="collection-avatar-icon" src={avatarUrl} alt="" aria-hidden="true" onError={e => useProfileAvatarFallback(e.currentTarget, collection.accountProfile, avatarUrl)} />
+  const avatarUrl = collectionAvatarSrc(collection)
+  if (avatarUrl) return <img className="collection-avatar-icon" src={avatarUrl} alt="" aria-hidden="true" onError={e => useCollectionAvatarFallback(e.currentTarget, collection)} />
   return <CollectionTypeIcon type={collection.type} />
 }
 
@@ -2245,8 +2266,8 @@ function CollectionHero({ collection, copy, locale, onProfileEdit, onAudienceSel
   const followingCount = profile?.followingCount ?? collection.audiences?.following?.length
   const followersCount = profile?.followersCount ?? collection.audiences?.followers?.length
   const profileUrl = profileExternalUrl(collection)
-  const avatarUrl = profileAvatarSrc(profile)
-  const avatar = <img src={profileIconSrc(avatarUrl)} alt="" onError={event => useProfileAvatarFallback(event.currentTarget, profile, avatarUrl)} />
+  const avatarUrl = collectionAvatarSrc(collection)
+  const avatar = <img src={profileIconSrc(avatarUrl)} alt="" onError={event => useCollectionAvatarFallback(event.currentTarget, collection)} />
   const followButton = (type: 'followers' | 'following', count: number | undefined, label: string) => {
     if (count === undefined) return null
     return collection.audiences?.[type]?.length && onAudienceSelect
