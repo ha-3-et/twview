@@ -273,27 +273,59 @@ const mergeAudienceUsers = (...groups: AudienceUser[][]) => {
   }
   return [...users.values()]
 }
-const audienceSnapshotWithLatestAvatars = (snapshot: AudienceUser[], ...history: AudienceUser[][]) => {
-  const urlsByIdentity = new Map<string, string[]>()
+type AudienceImageCandidate = { url: string; capturedAt: number; order: number }
+const audienceImageCandidates = (user: AudienceUser, fallbackTimestamp: number): AudienceImageCandidate[] => [
+  ...(user.profileImageUrl ? [{ url: user.profileImageUrl, capturedAt: user.profileImageUrlCapturedAt ?? fallbackTimestamp }] : []),
+  ...(user.profileImageUrlFallbacks || []).map(candidate => typeof candidate === 'string'
+    ? { url: candidate, capturedAt: fallbackTimestamp }
+    : candidate)
+    .filter(candidate => !!candidate.url)
+].map((candidate, order) => ({ ...candidate, order }))
+const withAudienceImageTimestamp = (users: AudienceUser[], timestamp: number) => users.map(user => {
+  const candidates = audienceImageCandidates(user, timestamp)
+  return {
+    ...user,
+    ...(user.profileImageUrl && user.profileImageUrlCapturedAt === undefined ? { profileImageUrlCapturedAt: timestamp } : {}),
+    ...(user.profileImageUrlFallbacks?.length ? {
+      profileImageUrlFallbacks: candidates.slice(user.profileImageUrl ? 1 : 0).map(({ url, capturedAt }) => ({ url, capturedAt }))
+    } : {})
+  }
+})
+const audienceSnapshotWithLatestAvatars = (snapshot: AudienceUser[], snapshotTimestamp: number, ...history: AudienceUser[][]) => {
+  const urlsByIdentity = new Map<string, AudienceImageCandidate[]>()
+  let order = 0
   for (const user of history.flat()) {
     const keys = [user.id ? `id:${user.id}` : '', `username:${user.username.replace(/^@/, '').toLocaleLowerCase()}`].filter(Boolean)
-    const urls = [user.profileImageUrl, ...(user.profileImageUrlFallbacks || [])].map(url => url?.trim()).filter((url): url is string => !!url)
-    for (const key of keys) urlsByIdentity.set(key, [...new Set([...urls, ...(urlsByIdentity.get(key) || [])])])
+    const candidates = audienceImageCandidates(user, 0).map(candidate => ({ ...candidate, order: order++ }))
+    for (const key of keys) urlsByIdentity.set(key, [...(urlsByIdentity.get(key) || []), ...candidates])
   }
   return snapshot.map(user => {
     const identityKeys = [`username:${user.username.replace(/^@/, '').toLocaleLowerCase()}`, user.id ? `id:${user.id}` : ''].filter(Boolean)
-    const historicalUrls = identityKeys.flatMap(key => urlsByIdentity.get(key) || [])
-    const urls = [user.profileImageUrl, ...(user.profileImageUrlFallbacks || []), ...historicalUrls]
-      .map(url => url?.trim()).filter((url): url is string => !!url)
-    const uniqueUrls = [...new Set(urls)].slice(0, 6)
-    return uniqueUrls.length ? { ...user, profileImageUrl: uniqueUrls[0], profileImageUrlFallbacks: uniqueUrls.slice(1) } : user
+    const historicalCandidates = identityKeys.flatMap(key => urlsByIdentity.get(key) || [])
+    const currentCandidates = audienceImageCandidates(user, snapshotTimestamp).map(candidate => ({ ...candidate, order: order++ }))
+    const candidates = [...currentCandidates, ...historicalCandidates]
+      .sort((a, b) => b.capturedAt - a.capturedAt || b.order - a.order)
+    const seenUrls = new Set<string>()
+    const uniqueCandidates = candidates.filter(candidate => {
+      if (seenUrls.has(candidate.url)) return false
+      seenUrls.add(candidate.url)
+      return true
+    }).slice(0, 6)
+    return uniqueCandidates.length ? {
+      ...user,
+      profileImageUrl: uniqueCandidates[0].url,
+      profileImageUrlCapturedAt: uniqueCandidates[0].capturedAt,
+      profileImageUrlFallbacks: uniqueCandidates.slice(1).map(({ url, capturedAt }) => ({ url, capturedAt }))
+    } : user
   })
 }
-const importFileTimestamp = (file: File) => {
-  const match = /(?:exported[_-])?(\d{4}-\d{2}-\d{2})-at-(\d{2})-(\d{2})-(\d{2})/i.exec(file.name)
-  const filenameTimestamp = match ? Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}`) : Number.NaN
-  return Number.isFinite(filenameTimestamp) ? filenameTimestamp : file.lastModified || 0
+const importFileTimestampFromName = (filename: string) => {
+  const timestamps = [...filename.matchAll(/(?:exported[_-])?(\d{4}-\d{2}-\d{2})-at-(\d{2})-(\d{2})-(\d{2})/ig)]
+    .map(match => Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}`))
+    .filter(Number.isFinite)
+  return timestamps.length ? Math.max(...timestamps) : undefined
 }
+const importFileTimestamp = (file: File) => importFileTimestampFromName(file.name) ?? (file.lastModified || 0)
 const displayAuthorName = (post: Pick<Post, 'authorName' | 'username'>, copy: { unknownAuthor: string }, fallbackDisplayName?: string, fallbackUsername?: string) => {
   const authorName = post.authorName?.trim()
   const username = post.username || fallbackUsername
@@ -374,15 +406,53 @@ const absoluteDateText = (date: string, locale: string) => {
 const detailDateTimeText = (date: string, locale: string) => [detailTimeText(date, locale), absoluteDateText(date, locale)].filter(Boolean).join(' · ')
 const profileIconSrc = (src?: string) => src?.trim() || defaultProfileIcon
 const profileAvatarSrc = (profile?: { avatarUrl?: string; customAvatarUrl?: string }, fallback?: string) => profile?.customAvatarUrl || fallback || profile?.avatarUrl
-const postAvatarSrc = (profile: Profile | undefined, post: Post, fallbackUsername?: string) =>
-  sameHandle(post.username || fallbackUsername, profile?.username)
+try { localStorage.removeItem('x-archive-invalid-avatar-urls') } catch { /* ignore unavailable storage */ }
+const postAvatarFallbacksByUrl = new Map<string, string[]>()
+const registerPostAvatarFallbacks = (post: Post, primary?: string) => {
+  const urls = [...new Set([
+    primary,
+    post.authorAvatarUrl,
+    ...(post.authorAvatarUrlFallbacks || []).map(candidate => typeof candidate === 'string' ? candidate : candidate.url)
+  ].map(url => url?.trim()).filter((url): url is string => !!url))]
+  urls.forEach((url, index) => {
+    postAvatarFallbacksByUrl.set(url, urls.slice(index + 1, index + 6))
+  })
+}
+const profileAvatarUrlCandidates = (profile: Profile | undefined, primary?: string) => [
+  primary,
+  profile?.avatarUrl,
+  ...(profile?.avatarUrlFallbacks || []).map(candidate => typeof candidate === 'string' ? candidate : candidate.url)
+].map(url => url?.trim()).filter((url, index, urls): url is string => !!url && urls.indexOf(url) === index)
+const useProfileAvatarFallback = (image: HTMLImageElement, profile: Profile | undefined, primary?: string) => {
+  const urls = profileAvatarUrlCandidates(profile, primary)
+  const nextIndex = Number(image.dataset.avatarFallbackIndex || '0') + 1
+  if (nextIndex < urls.length) {
+    image.dataset.avatarFallbackIndex = String(nextIndex)
+    image.src = urls[nextIndex]
+    return
+  }
+  useDefaultProfileIcon(image)
+}
+const postAvatarSrc = (profile: Profile | undefined, post: Post, fallbackUsername?: string) => {
+  const preferred = sameHandle(post.username || fallbackUsername, profile?.username)
     ? profileAvatarSrc(profile) || post.authorAvatarUrl
     : profileAvatarSrc(profile, post.authorAvatarUrl)
+  const candidates = [preferred, post.authorAvatarUrl, ...(post.authorAvatarUrlFallbacks || []).map(candidate => typeof candidate === 'string' ? candidate : candidate.url)]
+    .map(url => url?.trim()).filter((url, index, urls): url is string => !!url && urls.indexOf(url) === index)
+  return candidates[0]
+}
 const useDefaultProfileIcon = (image: HTMLImageElement) => {
+  const failedUrl = image.currentSrc || image.src
+  const fallbacks = postAvatarFallbacksByUrl.get(failedUrl) || postAvatarFallbacksByUrl.get(image.src) || []
+  const next = fallbacks.find(url => url !== failedUrl && url !== image.src)
+  if (next) {
+    image.src = next
+    return
+  }
   if (!image.src.endsWith(defaultProfileIcon)) image.src = defaultProfileIcon
 }
 const useAudienceProfileIcon = (image: HTMLImageElement, user: AudienceUser) => {
-  const urls = [...new Set([user.profileImageUrl, ...(user.profileImageUrlFallbacks || [])].map(url => url?.trim()).filter((url): url is string => !!url))]
+  const urls = [...new Set(audienceImageCandidates(user, 0).sort((a, b) => b.capturedAt - a.capturedAt).map(candidate => candidate.url))]
   const nextIndex = Number(image.dataset.avatarFallbackIndex || '0') + 1
   if (nextIndex < urls.length) {
     image.dataset.avatarFallbackIndex = String(nextIndex)
@@ -1468,7 +1538,17 @@ function App() {
     const results = await Promise.all(orderedFiles.map(importFile))
     const firstCollection = results[0]?.collection
     if (!firstCollection) throw new Error(copy.import.failure)
-    const importedCollections = results.map(result => result.collection)
+    const importedCollections = results.map((result, index) => {
+      const collection = result.collection
+      const capturedAt = importFileTimestamp(orderedFiles[index])
+      const accountProfile = collection.accountProfile ? {
+        ...collection.accountProfile,
+        ...(collection.accountProfile.avatarUrl && collection.accountProfile.avatarUrlCapturedAt === undefined ? { avatarUrlCapturedAt: capturedAt } : {})
+      } : undefined
+      return collection.dataKind === 'audience'
+        ? { ...collection, accountProfile, people: withAudienceImageTimestamp(collection.people || [], capturedAt) }
+        : { ...collection, accountProfile, posts: collection.posts.map(post => post.authorAvatarUrl && post.authorAvatarUrlCapturedAt === undefined ? { ...post, authorAvatarUrlCapturedAt: capturedAt } : post) }
+    })
     const isAudience = firstCollection.dataKind === 'audience'
     if (importedCollections.some(collection => (collection.dataKind === 'audience') !== isAudience)) throw new Error(copy.import.mixedTypesError)
     if (isAudience) {
@@ -1483,6 +1563,14 @@ function App() {
         const type = collection.audienceType || audienceType
         if (type) latestAudienceByType.set(type, { collection, file: orderedFiles[index], index })
       })
+      const savedAccountAudienceUsers = collections
+        .filter(collection => collection.dataKind !== 'audience' && collection.type === 'account' && collectionAccountIdentity(collection) === normalizedOwner)
+        .flatMap(collection => Object.values(collection.audiences || {}).map(users => withAudienceImageTimestamp(users, Date.parse(collection.importedAt) || 0)))
+      const savedStandaloneAudienceUsers = collections
+        .filter(collection => collection.dataKind === 'audience' && collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() === normalizedOwner)
+        .sort((a, b) => (a.importedAt || '').localeCompare(b.importedAt || ''))
+        .map(collection => withAudienceImageTimestamp(collection.people || [], importFileTimestampFromName(collection.sourceName) ?? (Date.parse(collection.importedAt) || 0)))
+      const savedAvatarHistory = [...savedAccountAudienceUsers, ...savedStandaloneAudienceUsers]
       const selectedTarget = targetCollectionId ? collections.find(collection => collection.id === targetCollectionId) : undefined
       if (targetCollectionId && !selectedTarget) throw new Error(copy.import.targetMissing)
       const accountCollection = selectedTarget?.dataKind !== 'audience' && selectedTarget?.type === 'account' ? selectedTarget : undefined
@@ -1494,10 +1582,6 @@ function App() {
         if (!importedTypes.length) throw new Error(copy.import.audienceTypeMissing)
         const relatedLists = collections.filter(collection => collection.dataKind === 'audience' && collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() === normalizedOwner)
         const nextAudiences: NonNullable<Collection['audiences']> = { ...(accountCollection.audiences || {}) }
-        const previousAudienceUsers = [
-          ...Object.values(accountCollection.audiences || {}),
-          ...[...relatedLists].sort((a, b) => (a.importedAt || '').localeCompare(b.importedAt || '')).map(list => list.people || [])
-        ]
         for (const list of relatedLists) {
           // Migrate old standalone lists only when this import does not replace
           // that type; otherwise stale users could reappear in the snapshot.
@@ -1505,7 +1589,7 @@ function App() {
         }
         for (const [type, latest] of latestAudienceByType) {
           const importedHistory = importedCollections.filter(collection => (collection.audienceType || audienceType) === type).map(collection => collection.people || [])
-          nextAudiences[type] = audienceSnapshotWithLatestAvatars(latest.collection.people || [], ...previousAudienceUsers, ...importedHistory)
+          nextAudiences[type] = audienceSnapshotWithLatestAvatars(latest.collection.people || [], importFileTimestamp(latest.file), ...savedAvatarHistory, ...importedHistory)
         }
         const updatedAccount = { ...accountCollection, audiences: nextAudiences }
         const relatedIds = new Set(relatedLists.map(collection => collection.id))
@@ -1544,7 +1628,7 @@ function App() {
       const latestImport = latestAudienceByType.get(chosenAudienceType)
       if (!latestImport) throw new Error(copy.import.audienceTypeMissing)
       const importedHistory = importedCollections.filter(collection => (collection.audienceType || audienceType) === chosenAudienceType).map(collection => collection.people || [])
-      const users = audienceSnapshotWithLatestAvatars(latestImport.collection.people || [], targetCollection?.people || [], ...importedHistory)
+      const users = audienceSnapshotWithLatestAvatars(latestImport.collection.people || [], importFileTimestamp(latestImport.file), ...savedAvatarHistory, targetCollection?.people || [], ...importedHistory)
       const labels = { followers: copy.import.audienceFollowers, following: copy.import.audienceFollowing, verified_followers: copy.import.audienceVerifiedFollowers }
       const linkedProfile = targetCollection?.accountProfile || firstCollection.accountProfile
       const accountLabel = linkedProfile?.displayName || `@${chosenAudienceOwner}`
@@ -1578,23 +1662,38 @@ function App() {
       throw new Error(copy.import[targetCollection.type !== chosenType ? 'mixedTypesError' : targetMergeError!])
     }
     const postsByKey = new Map<string, Post>()
-    const avatarByHandle = new Map<string, string>()
-    const rememberAvatar = (username: string | undefined, avatarUrl: string | undefined) => {
+    const avatarByHandle = new Map<string, Array<{ url: string; capturedAt: number }>>()
+    const rememberAvatar = (username: string | undefined, avatarUrl: string | undefined, capturedAt: number) => {
       const handle = normalizeHandle(username)
       const url = avatarUrl?.trim()
-      if (handle && url && !/default_profile|defaultProfileIcon/i.test(url)) avatarByHandle.set(handle, url)
+      if (handle && url && !/default_profile|defaultProfileIcon/i.test(url)) {
+        avatarByHandle.set(handle, [...(avatarByHandle.get(handle) || []), { url, capturedAt }])
+      }
     }
+    const rememberProfileAvatars = (profile: Profile | undefined, capturedAt: number) => {
+      if (!profile) return
+      rememberAvatar(profile.username, profile.avatarUrl, profile.avatarUrlCapturedAt ?? capturedAt)
+      for (const candidate of profile.avatarUrlFallbacks || []) rememberAvatar(profile.username, typeof candidate === 'string' ? candidate : candidate.url, typeof candidate === 'string' ? capturedAt : candidate.capturedAt)
+    }
+    const rememberPostAvatars = (post: Post, capturedAt: number) => {
+      rememberAvatar(post.username, post.authorAvatarUrl, post.authorAvatarUrlCapturedAt ?? capturedAt)
+      for (const candidate of post.authorAvatarUrlFallbacks || []) rememberAvatar(post.username, typeof candidate === 'string' ? candidate : candidate.url, typeof candidate === 'string' ? capturedAt : candidate.capturedAt)
+    }
+    const targetAvatarTimestamp = targetCollection
+      ? importFileTimestampFromName(targetCollection.sourceName) ?? (Date.parse(targetCollection.importedAt) || 0)
+      : 0
     for (const post of [...(targetCollection?.posts || [])].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
-      rememberAvatar(post.username, post.authorAvatarUrl)
+      rememberPostAvatars(post, targetAvatarTimestamp)
       const key = post.postUrl
         ? normalizedPostUrl(post.postUrl)
         : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
       postsByKey.set(key, post)
     }
-    if (targetCollection?.accountProfile) rememberAvatar(targetCollection.accountProfile.username, targetCollection.accountProfile.avatarUrl)
-    for (const imported of importedCollections) {
+    rememberProfileAvatars(targetCollection?.accountProfile, targetAvatarTimestamp)
+    for (const [importIndex, imported] of importedCollections.entries()) {
+      const importedAvatarTimestamp = importFileTimestamp(orderedFiles[importIndex])
       for (const post of [...imported.posts].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
-        rememberAvatar(post.username, post.authorAvatarUrl)
+        rememberPostAvatars(post, importedAvatarTimestamp)
         const key = post.postUrl
           ? normalizedPostUrl(post.postUrl)
           : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
@@ -1605,12 +1704,26 @@ function App() {
           postsByKey.set(key, { ...existing, ...merged, raw: { ...existing.raw, ...post.raw } })
         }
       }
-      if (imported.accountProfile) rememberAvatar(imported.accountProfile.username, imported.accountProfile.avatarUrl)
+      rememberProfileAvatars(imported.accountProfile, importedAvatarTimestamp)
+    }
+    const latestAvatarCandidates = (username?: string) => {
+      const candidates = (avatarByHandle.get(normalizeHandle(username)) || []).sort((a, b) => b.capturedAt - a.capturedAt)
+      const seen = new Set<string>()
+      return candidates.filter(candidate => {
+        if (seen.has(candidate.url)) return false
+        seen.add(candidate.url)
+        return true
+      }).slice(0, 6)
     }
     const posts = [...postsByKey.values()]
       .map(post => {
-        const avatar = avatarByHandle.get(normalizeHandle(post.username))
-        return avatar ? { ...post, authorAvatarUrl: avatar } : post
+        const avatarCandidates = latestAvatarCandidates(post.username)
+        return avatarCandidates.length ? {
+          ...post,
+          authorAvatarUrl: avatarCandidates[0].url,
+          authorAvatarUrlCapturedAt: avatarCandidates[0].capturedAt,
+          authorAvatarUrlFallbacks: avatarCandidates.slice(1).map(candidate => ({ url: candidate.url, capturedAt: candidate.capturedAt }))
+        } : post
       })
       .sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
     const allCollections = [...importedCollections, ...(targetCollection ? [targetCollection] : [])]
@@ -1618,9 +1731,15 @@ function App() {
     const baseProfile = targetCollection?.accountProfile || firstCollection.accountProfile
     const latestProfile = importedCollections.map(collection => collection.accountProfile).filter((profile): profile is Profile => !!profile).at(-1)
     const profileBase = baseProfile || latestProfile
-    const accountProfile = chosenType === 'account' && usernames.size <= 1 && profileBase
-      ? { ...profileBase, ...Object.fromEntries(Object.entries(latestProfile || {}).filter(([, value]) => value !== undefined && value !== '')) as Profile, displayName: title?.trim() || targetCollection?.title || latestProfile?.displayName || profileBase.displayName }
-      : chosenType === 'account' && usernames.size <= 1 ? profileBase : undefined
+    const profileData = profileBase ? { ...profileBase, ...Object.fromEntries(Object.entries(latestProfile || {}).filter(([, value]) => value !== undefined && value !== '')) as Profile } : undefined
+    const profileImages = latestAvatarCandidates(profileData?.username)
+    const accountProfile = chosenType === 'account' && usernames.size <= 1 && profileData
+      ? { ...profileData, ...(profileImages.length ? {
+          avatarUrl: profileImages[0].url,
+          avatarUrlCapturedAt: profileImages[0].capturedAt,
+          avatarUrlFallbacks: profileImages.slice(1).map(candidate => ({ url: candidate.url, capturedAt: candidate.capturedAt }))
+        } : {}), displayName: title?.trim() || targetCollection?.title || latestProfile?.displayName || profileData.displayName }
+      : chosenType === 'account' && usernames.size <= 1 ? profileData : undefined
     const chosenTitle = title?.trim() || targetCollection?.title || (chosenType === 'account' ? accountProfile?.displayName : '') || firstCollection.title
     const keywordIdentity = collectionKeywordIdentity(targetCollection || firstCollection)
     const collectionBase: Collection = {
@@ -1761,7 +1880,7 @@ function CollectionTypeIcon({ type }: { type: CollectionType }) {
 
 function CollectionAvatarIcon({ collection }: { collection: Collection }) {
   const avatarUrl = collection.type === 'account' ? profileAvatarSrc(collection.accountProfile) : ''
-  if (avatarUrl) return <img className="collection-avatar-icon" src={avatarUrl} alt="" aria-hidden="true" onError={e => useDefaultProfileIcon(e.currentTarget)} />
+  if (avatarUrl) return <img className="collection-avatar-icon" src={avatarUrl} alt="" aria-hidden="true" onError={e => useProfileAvatarFallback(e.currentTarget, collection.accountProfile, avatarUrl)} />
   return <CollectionTypeIcon type={collection.type} />
 }
 
@@ -1895,11 +2014,11 @@ function QuotedPostCard({ post, copy, locale, avatarUrl, linkedPost, onDetail, o
     }
     const mediaContent = <><div className="quote-card-header"><div className="quote-avatar" onClick={e => { e.preventDefault(); e.stopPropagation() }}><img src={profileIconSrc(avatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div><b>{post.authorName || username || copy.unknownAuthor}</b>{username && <span>@{username}</span>}{post.createdAt && <span>· {dateText(post.createdAt, locale)}</span>}</div>{post.text && <p>{renderPostText(post.text)}</p>}<MediaGrid media={post.media} copy={copy} className="quote-media-grid" postUrl={postCanonicalUrl(mediaPost, username)} onMediaOpen={openQuoteMedia} /></>
     if (linkedPost && onDetail) return <div role="button" tabIndex={0} className="quote-card quote-card-button" onClick={e => { e.stopPropagation(); onDetail(linkedPost) }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onDetail(linkedPost) } }}>{mediaContent}</div>
-    return post.postUrl ? <a className="quote-card" href={post.postUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{mediaContent}</a> : <div className="quote-card">{mediaContent}</div>
+    return post.postUrl ? <div role="link" tabIndex={0} className="quote-card quote-card-link" onClick={e => { e.stopPropagation(); if ((e.target as HTMLElement).closest('a,button')) return; window.open(post.postUrl, '_blank', 'noopener,noreferrer') }} onKeyDown={e => { if ((e.target as HTMLElement).closest('a,button')) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); window.open(post.postUrl, '_blank', 'noopener,noreferrer') } }}>{mediaContent}</div> : <div className="quote-card">{mediaContent}</div>
   }
   const content = <><div className="quote-card-header"><div className="quote-avatar" onClick={e => { e.preventDefault(); e.stopPropagation() }}><img src={profileIconSrc(avatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div><b>{post.authorName || username || copy.unknownAuthor}</b>{username && <span>@{username}</span>}{post.createdAt && <span>· {dateText(post.createdAt, locale)}</span>}</div>{post.text && <p>{renderPostText(post.text)}</p>}{post.media?.length ? <MediaGrid media={post.media} copy={copy} className="quote-media-grid" /> : null}</>
   if (linkedPost && onDetail) return <div role="button" tabIndex={0} className="quote-card quote-card-button" onClick={e => { e.stopPropagation(); onDetail(linkedPost) }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onDetail(linkedPost) } }}>{content}</div>
-  return post.postUrl ? <a className="quote-card" href={post.postUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{content}</a> : <div className="quote-card">{content}</div>
+  return post.postUrl ? <div role="link" tabIndex={0} className="quote-card quote-card-link" onClick={e => { e.stopPropagation(); if ((e.target as HTMLElement).closest('a,button')) return; window.open(post.postUrl, '_blank', 'noopener,noreferrer') }} onKeyDown={e => { if ((e.target as HTMLElement).closest('a,button')) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); window.open(post.postUrl, '_blank', 'noopener,noreferrer') } }}>{content}</div> : <div className="quote-card">{content}</div>
 }
 
 function ReplyParentPost({ post, copy, locale, avatarUrl }: { post: EmbeddedPost; copy: Copy; locale: string; avatarUrl?: string }) {
@@ -2126,7 +2245,8 @@ function CollectionHero({ collection, copy, locale, onProfileEdit, onAudienceSel
   const followingCount = profile?.followingCount ?? collection.audiences?.following?.length
   const followersCount = profile?.followersCount ?? collection.audiences?.followers?.length
   const profileUrl = profileExternalUrl(collection)
-  const avatar = <img src={profileIconSrc(profileAvatarSrc(profile))} alt="" onError={event => useDefaultProfileIcon(event.currentTarget)} />
+  const avatarUrl = profileAvatarSrc(profile)
+  const avatar = <img src={profileIconSrc(avatarUrl)} alt="" onError={event => useProfileAvatarFallback(event.currentTarget, profile, avatarUrl)} />
   const followButton = (type: 'followers' | 'following', count: number | undefined, label: string) => {
     if (count === undefined) return null
     return collection.audiences?.[type]?.length && onAudienceSelect
@@ -2182,7 +2302,7 @@ function ProfileEditDialog({ collection, copy, onSave, onCancel }: { collection:
       <button type="button" className="profile-edit-image-action" onClick={() => openImageUrl('headerImageUrl')} aria-label={copy.profile.editImage}><IconCameraPlus stroke={2} size={22} /></button>
       {draft.headerImageUrl && <button type="button" className="profile-edit-image-action" onClick={() => update('headerImageUrl', '')} aria-label={copy.profile.removeImage}><X size={22} /></button>}
     </div>
-    <button type="button" className="profile-edit-avatar" onClick={() => openImageUrl('customAvatarUrl')} aria-label={copy.profile.changePhoto}><img src={profileIconSrc(draft.customAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /><span><IconCameraPlus stroke={2} size={24} /></span></button>
+    <button type="button" className="profile-edit-avatar" onClick={() => openImageUrl('customAvatarUrl')} aria-label={copy.profile.changePhoto}><img src={profileIconSrc(draft.customAvatarUrl)} alt="" onError={e => useProfileAvatarFallback(e.currentTarget, profile, draft.customAvatarUrl)} /><span><IconCameraPlus stroke={2} size={24} /></span></button>
     {error && <p className="profile-edit-error">{error}</p>}
     <div className="profile-edit-fields">
       <label><span>{copy.profile.name}</span><input value={draft.displayName} onChange={e => update('displayName', e.target.value)} /></label>
@@ -2366,6 +2486,7 @@ function ExpandablePostText({ text, urls }: { text: string; urls?: string[] }) {
 
 function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayName, fallbackUsername, bookmarked, onBookmark, onDetail, onMediaOpen, onCopy }: { post: Post; collection?: Collection; copy: Copy; locale: string; avatarUrl?: string; fallbackDisplayName?: string; fallbackUsername?: string; bookmarked: boolean; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, index: number) => void; onCopy: (value: string, message: string) => void }) {
   const username = post.username || fallbackUsername
+  registerPostAvatarFallbacks(post, avatarUrl)
   const authorName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
   const replyingTo = replyTargetUsername(post)
   const parentAvatarUrl = relatedPostAvatarUrl(post.repliedPost, post, avatarUrl, fallbackUsername)
@@ -2903,6 +3024,7 @@ function PostDetail({ post, collection, copy, locale, bookmarked, onBack, onBook
 
 function ArticleDetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplayName, fallbackUsername, bookmarked, onBookmark, onCopy }: { post: Post; collection?: Collection; copy: Copy; locale: string; avatarUrl?: string; fallbackDisplayName?: string; fallbackUsername?: string; bookmarked: boolean; onBookmark: (p: Post) => void; onCopy: (value: string, message: string) => void }) {
   const username = post.username || fallbackUsername
+  registerPostAvatarFallbacks(post, avatarUrl)
   const authorName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
   const article = postArticleInfo(post)
   const hero = articleHeroMedia(post)
@@ -2931,6 +3053,7 @@ function ArticleDetailPost({ post, collection, copy, locale, avatarUrl, fallback
 }
 function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplayName, fallbackUsername, bookmarked, onBookmark, onDetail, onMediaOpen, onCopy }: { post: Post; collection?: Collection; copy: Copy; locale: string; avatarUrl?: string; fallbackDisplayName?: string; fallbackUsername?: string; bookmarked: boolean; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, index: number) => void; onCopy: (value: string, message: string) => void }) {
   const username = post.username || fallbackUsername
+  registerPostAvatarFallbacks(post, avatarUrl)
   const count = (n?: number) => compactNonZero(n, locale)
   const url = postCanonicalUrl(post, fallbackUsername)
   const authorName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)

@@ -1581,6 +1581,7 @@ button:disabled:hover {
   background: #fff;
   transition: background-color 0.2s ease;
 }
+.quote-card-link { cursor: pointer; }
 .quote-card-button {
   width: 100%;
   padding: 0;

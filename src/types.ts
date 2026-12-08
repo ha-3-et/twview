@@ -9,20 +9,24 @@ export type EmbeddedPost = {
 }
 export type Post = {
   id: string; text: string; createdAt: string; authorId?: string; authorName?: string; username?: string
-  authorAvatarUrl?: string; language?: string; type?: PostType; media?: Media[]; hashtags?: string[]; urls?: string[]
+  authorAvatarUrl?: string; authorAvatarUrlCapturedAt?: number
+  authorAvatarUrlFallbacks?: Array<string | { url: string; capturedAt: number }>
+  language?: string; type?: PostType; media?: Media[]; hashtags?: string[]; urls?: string[]
   article?: { title?: string; url?: string; body?: string }
   replyCount?: number; repostCount?: number; likeCount?: number; viewCount?: number; quoteCount?: number
   sourceBookmarkCount?: number; client?: string; postUrl?: string; quotedPost?: EmbeddedPost; repliedPost?: EmbeddedPost
   replyToPostId?: string; replyToUsername?: string; raw?: Record<string, string>
 }
 export type Profile = {
-  displayName?: string; username?: string; avatarUrl?: string; customAvatarUrl?: string; headerImageUrl?: string; bio?: string
+  displayName?: string; username?: string; avatarUrl?: string; avatarUrlCapturedAt?: number
+  avatarUrlFallbacks?: Array<string | { url: string; capturedAt: number }>; customAvatarUrl?: string; headerImageUrl?: string; bio?: string
   location?: string; website?: string; joinedAt?: string; followersCount?: number; followingCount?: number
 }
 export type AudienceUser = {
   id: string; name: string; username: string; bio?: string; location?: string; url?: string
   followersCount?: number; followingCount?: number; tweetCount?: number; listedCount?: number
-  verified?: boolean; protected?: boolean; createdAt?: string; profileImageUrl?: string; profileImageUrlFallbacks?: string[]; profileUrl?: string
+  verified?: boolean; protected?: boolean; createdAt?: string; profileImageUrl?: string; profileImageUrlCapturedAt?: number
+  profileImageUrlFallbacks?: Array<string | { url: string; capturedAt: number }>; profileUrl?: string
 }
 export type Collection = {
   id: string; type: CollectionType; title: string; query: string; posts: Post[]; accountProfile?: Profile

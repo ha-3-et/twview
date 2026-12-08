@@ -1,7 +1,7 @@
 {
-  "name": "ついびゅ",
-  "short_name": "ついびゅ",
-  "description": "ローカルでX投稿アーカイブを閲覧・検索・整理するビューア",
+  "name": "Twiview",
+  "short_name": "Twiview",
+  "description": "A local viewer for X post archives",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f1419",
