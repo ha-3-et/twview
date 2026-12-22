@@ -45,6 +45,8 @@ type ProfileMediaEditTarget = 'customAvatarUrl' | 'headerImageUrl'
 type MediaViewerState = { post: Post; collection?: Collection; index: number }
 
 const collectionsKey = 'x-archive-collections'
+const collectionsDatabaseName = 'twview-local-data'
+const collectionsObjectStoreName = 'app-data'
 const bookmarksKey = 'x-archive-bookmarks'
 const settingsKey = 'x-archive-settings'
 const timelineTabsKey = 'x-archive-timeline-tabs'
@@ -107,6 +109,39 @@ const saveCollections = (items: Collection[]) => {
   if (saveJson(collectionsKey, withoutSource)) return 'without-source'
   if (saveJson(collectionsKey, collectionsWithoutRawRows(withoutSource))) return 'compact'
   return 'failed'
+}
+const openCollectionsDatabase = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
+  if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB is unavailable')); return }
+  const request = indexedDB.open(collectionsDatabaseName, 1)
+  request.onupgradeneeded = () => {
+    if (!request.result.objectStoreNames.contains(collectionsObjectStoreName)) request.result.createObjectStore(collectionsObjectStoreName)
+  }
+  request.onsuccess = () => resolve(request.result)
+  request.onerror = () => reject(request.error || new Error('Could not open IndexedDB'))
+})
+const loadCollectionsFromDatabase = async (): Promise<Collection[] | null> => {
+  const database = await openCollectionsDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction(collectionsObjectStoreName, 'readonly').objectStore(collectionsObjectStoreName).get(collectionsKey)
+      request.onsuccess = () => resolve(Array.isArray(request.result) ? request.result as Collection[] : null)
+      request.onerror = () => reject(request.error || new Error('Could not load collections'))
+    })
+  } finally { database.close() }
+}
+const saveCollectionsToDatabase = async (items: Collection[]) => {
+  const database = await openCollectionsDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(collectionsObjectStoreName, 'readwrite')
+      transaction.objectStore(collectionsObjectStoreName).put(items, collectionsKey)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error || new Error('Could not save collections'))
+      transaction.onabort = () => reject(transaction.error || new Error('Could not save collections'))
+    })
+    return true
+  } catch { return false }
+  finally { database.close() }
 }
 const collectionWithoutRawRows = (collection: Collection): Collection => ({ ...collection, posts: collection.posts.map(({ raw, ...post }) => post) })
 const collectionWithStoredSource = (collection: Collection, sourceText: string): Collection => {
@@ -1300,6 +1335,7 @@ type Copy = typeof messages.ja
 function App() {
   const savedSettings = load<SettingsState>(settingsKey, {})
   const [collections, setCollections] = useState<Collection[]>(() => load(collectionsKey, []))
+  const [collectionsStorageReady, setCollectionsStorageReady] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(() => load<string | null>('x-archive-active', null))
   const [activeAudienceType, setActiveAudienceType] = useState<AudienceType | null>(null)
   const [bookmarks, setBookmarks] = useState<string[]>(() => load(bookmarksKey, []))
@@ -1332,23 +1368,45 @@ function App() {
   const copy = messages[appLanguage]
 
   useEffect(() => {
+    let cancelled = false
+    void loadCollectionsFromDatabase().then(stored => {
+      if (cancelled) return
+      if (stored) setCollections(stored)
+      setCollectionsStorageReady(true)
+    }).catch(() => {
+      if (!cancelled) setCollectionsStorageReady(true)
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    if (!collectionsStorageReady) return
     const loader = document.getElementById('app-startup-loader')
     if (!loader) return
     loader.classList.add('is-hidden')
     const timer = window.setTimeout(() => loader.remove(), 180)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [collectionsStorageReady])
 
   useEffect(() => {
     if (!collections.length && view === 'info') setView('import')
   }, [collections.length, view])
 
   useEffect(() => {
+    if (!collectionsStorageReady) return
     const saved = saveCollections(collections)
     if (saved === 'without-source') setToast('データが大きいため、元ファイル全文は保存せずに追加しました')
     if (saved === 'compact') setToast('データが大きいため、軽量形式で保存しました')
-    if (saved === 'failed') setToast('データが大きすぎるため、このブラウザに保存できませんでした')
   }, [collections])
+  useEffect(() => {
+    if (!collectionsStorageReady) return
+    const saved = saveCollections(collections)
+    const withoutSource = collectionsWithoutSourceText(collections)
+    const databaseCopy = saved === 'compact' || saved === 'failed' ? collectionsWithoutRawRows(withoutSource) : saved === 'without-source' ? withoutSource : collections
+    void saveCollectionsToDatabase(databaseCopy).then(databaseSaved => {
+      if (saved === 'failed' && !databaseSaved) setToast('データが大きすぎるため、このブラウザに保存できませんでした')
+    })
+  }, [collections, collectionsStorageReady])
   useEffect(() => { saveJson(bookmarksKey, bookmarks) }, [bookmarks])
   useEffect(() => { saveJson('x-archive-active', active?.id ?? null) }, [active])
   useEffect(() => { saveJson('x-archive-view', view) }, [view])
