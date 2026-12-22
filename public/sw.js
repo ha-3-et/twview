@@ -1,4 +1,4 @@
-const CACHE = 'x-archive-viewer-v2'
+const CACHE = 'x-archive-viewer-v3'
 self.addEventListener('install', event => event.waitUntil(Promise.all([
   caches.open(CACHE).then(cache => cache.addAll([self.registration.scope])),
   self.skipWaiting()

@@ -1395,12 +1395,6 @@ function App() {
   useEffect(() => {
     if (!collectionsStorageReady) return
     const saved = saveCollections(collections)
-    if (saved === 'without-source') setToast('データが大きいため、元ファイル全文は保存せずに追加しました')
-    if (saved === 'compact') setToast('データが大きいため、軽量形式で保存しました')
-  }, [collections])
-  useEffect(() => {
-    if (!collectionsStorageReady) return
-    const saved = saveCollections(collections)
     const withoutSource = collectionsWithoutSourceText(collections)
     const databaseCopy = saved === 'compact' || saved === 'failed' ? collectionsWithoutRawRows(withoutSource) : saved === 'without-source' ? withoutSource : collections
     void saveCollectionsToDatabase(databaseCopy).then(databaseSaved => {
