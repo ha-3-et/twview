@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/standard.css'
 import '@fontsource-variable/noto-sans-jp/wght.css'
 import Papa from 'papaparse'
-import { IconCameraPlus, IconHeart, IconLetterCase, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
+import { parse as parseTwemoji } from '@twemoji/parser'
+import { IconCalendarTime, IconCameraPlus, IconHeart, IconLetterCase, IconMapPin, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
 import { Bookmark, ChevronDown, ChevronLeft, ChevronUp, Copy as CopyIcon, Ellipsis, ExternalLink, FileText, FileUp, Image, Languages, Menu, Play, Search, Sun, X } from 'lucide-react'
 import { createId } from './id'
 import { importFile, importText } from './importers'
@@ -218,7 +219,32 @@ const compact = (n: number | undefined, locale: string) => n === undefined ? '' 
 const compactNonZero = (n: number | undefined, locale: string) => n ? compact(n, locale) : ''
 const numberText = (n: number, locale: string) => n.toLocaleString(locale)
 const displayPostText = (text: string) => text.replace(/^'(?=@)/, '')
-const renderTextMentions = (text: string, keyPrefix: string) => text.split(/(@[A-Za-z0-9_]{1,15}|[#＃][^\s#＃]+)/g).map((part, index) => part.startsWith('@') ? <span className="post-mention" key={`${keyPrefix}-mention-${index}`}>{part}</span> : /^[#＃]/.test(part) ? <span className="post-hashtag" key={`${keyPrefix}-hashtag-${index}`}>{part}</span> : part)
+const renderEmojiText = (text: string, keyPrefix: string): ReactNode[] => {
+  const emojis = parseTwemoji(text, {
+    assetType: 'svg',
+    buildUrl: (codepoints, assetType) => `https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/${assetType}/${codepoints}.${assetType}`
+  })
+  if (!emojis.length) return [text]
+  const nodes: ReactNode[] = []
+  let lastIndex = 0
+  emojis.forEach((emoji, index) => {
+    const [start, end] = emoji.indices
+    if (start > lastIndex) nodes.push(text.slice(lastIndex, start))
+    nodes.push(<img className="twemoji" src={emoji.url} alt={emoji.text} loading="lazy" decoding="async" draggable={false} key={`${keyPrefix}-emoji-${index}`} />)
+    lastIndex = end
+  })
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex))
+  return nodes
+}
+const renderTextMentions = (text: string, keyPrefix: string): ReactNode[] => {
+  const nodes: ReactNode[] = []
+  text.split(/(@[A-Za-z0-9_]{1,15}|[#\uFF03][^\s#\uFF03]+)/g).forEach((part, index) => {
+    if (part.startsWith('@')) nodes.push(<span className="post-mention" key={`${keyPrefix}-mention-${index}`}>{part}</span>)
+    else if (/^[#\uFF03]/.test(part)) nodes.push(<span className="post-hashtag" key={`${keyPrefix}-hashtag-${index}`}>{renderEmojiText(part, `${keyPrefix}-hashtag-${index}`)}</span>)
+    else nodes.push(...renderEmojiText(part, `${keyPrefix}-text-${index}`))
+  })
+  return nodes
+}
 const renderProfileMentions = (text: string, keyPrefix: string) => text.split(/(@[A-Za-z0-9_]{1,15}|https?:\/\/[^\s]+|www\.[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi).map((part, index) => /^(@[A-Za-z0-9_]{1,15}|https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,})/i.test(part) ? <span className="post-link" key={`${keyPrefix}-link-${index}`}>{part}</span> : part)
 const hashtagsNotInText = (text: string, hashtags?: string[]) => {
   const normalizedText = displayPostText(text).replaceAll('＃', '#').toLocaleLowerCase()
@@ -439,6 +465,14 @@ const absoluteDateText = (date: string, locale: string) => {
   return new Intl.DateTimeFormat(locale, sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }).format(d)
 }
 const detailDateTimeText = (date: string, locale: string) => [detailTimeText(date, locale), absoluteDateText(date, locale)].filter(Boolean).join(' · ')
+const profileJoinedDateText = (date: string, locale: string) => {
+  const parsed = new Date(sortableDateText(date))
+  if (Number.isNaN(+parsed)) return date
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  }).format(parsed)
+}
 const profileIconSrc = (src?: string) => src?.trim() || defaultProfileIcon
 const profileAvatarSrc = (profile?: { avatarUrl?: string; customAvatarUrl?: string }, fallback?: string) => profile?.customAvatarUrl || fallback || profile?.avatarUrl
 try { localStorage.removeItem('x-archive-invalid-avatar-urls') } catch { /* ignore unavailable storage */ }
@@ -2344,7 +2378,7 @@ function CollectionHeroLegacy({ collection, copy, locale, onProfileEdit, onAudie
   const followersCount = p?.followersCount ?? collection.audiences?.followers?.length
   const profileUrl = profileExternalUrl(collection)
   const avatar = <img src={profileIconSrc(profileAvatarSrc(p))} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} />
-  return <div className="profile"><div className="profile-cover" style={p?.headerImageUrl ? { backgroundImage: `url(${p.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{p?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{p?.bio && <p className="bio">{p.bio}</p>}{hasMeta && <div className="profile-meta">{p?.website && <span>🔗 {p.website.replace(/^https?:\/\//, '')}</span>}{p?.location && <span>⌖ {p.location}</span>}{p?.joinedAt && <span>▣ {copy.joined(p.joinedAt)}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followingCount !== undefined && <span className="follow-item"><b>{compact(followingCount, locale)}</b> {copy.following}</span>}{followersCount !== undefined && <span className="follow-item"><b>{compact(followersCount, locale)}</b> {copy.followers}</span>}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={profile => { onProfileEdit(collection, profile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
+  return <div className="profile"><div className="profile-cover" style={p?.headerImageUrl ? { backgroundImage: `url(${p.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{p?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{p?.bio && <p className="bio">{p.bio}</p>}{hasMeta && <div className="profile-meta">{p?.website && <span>🔗 {p.website.replace(/^https?:\/\//, '')}</span>}{p?.location && <span><IconMapPin aria-hidden="true" />{p.location}</span>}{p?.joinedAt && <span><IconCalendarTime aria-hidden="true" />{copy.joined(profileJoinedDateText(p.joinedAt, locale))}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followingCount !== undefined && <span className="follow-item"><b>{compact(followingCount, locale)}</b> {copy.following}</span>}{followersCount !== undefined && <span className="follow-item"><b>{compact(followersCount, locale)}</b> {copy.followers}</span>}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={profile => { onProfileEdit(collection, profile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
 }
 
 function CollectionHero({ collection, copy, locale, onProfileEdit, onAudienceSelect }: { collection: Collection; copy: Copy; locale: string; onProfileEdit: (collection: Collection, profile: Profile) => void; onAudienceSelect?: (type: AudienceType) => void }) {
@@ -2364,7 +2398,7 @@ function CollectionHero({ collection, copy, locale, onProfileEdit, onAudienceSel
       : <span className="follow-item"><b>{compact(count, locale)}</b> {label}</span>
   }
   const hasMeta = !!(profile?.website || profile?.location || profile?.joinedAt)
-  return <div className="profile"><div className="profile-cover" style={profile?.headerImageUrl ? { backgroundImage: `url(${profile.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{profile?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{profile?.bio && <p className="bio">{profile.bio}</p>}{hasMeta && <div className="profile-meta">{profile?.website && <span>🔗 {profile.website.replace(/^https?:\/\//, '')}</span>}{profile?.location && <span>⌖ {profile.location}</span>}{profile?.joinedAt && <span>▣ {copy.joined(profile.joinedAt)}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followButton('following', followingCount, copy.following)}{followButton('followers', followersCount, copy.followers)}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={nextProfile => { onProfileEdit(collection, nextProfile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
+  return <div className="profile"><div className="profile-cover" style={profile?.headerImageUrl ? { backgroundImage: `url(${profile.headerImageUrl})` } : undefined} />{profileUrl ? <a className="profile-avatar profile-avatar-link" href={profileUrl} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>{avatar}</a> : <div className="profile-avatar">{avatar}</div>}<button className="profile-edit-button" onClick={() => setEditing(true)}>{copy.profile.edit}</button><h1>{profile?.displayName || collection.posts.find(post => !isUnknownAuthorName(post.authorName))?.authorName || collection.title}</h1>{username && <p className="handle">@{username.replace(/^@/, '')}</p>}{profile?.bio && <p className="bio">{profile.bio}</p>}{hasMeta && <div className="profile-meta">{profile?.website && <span>🔗 {profile.website.replace(/^https?:\/\//, '')}</span>}{profile?.location && <span><IconMapPin aria-hidden="true" />{profile.location}</span>}{profile?.joinedAt && <span><IconCalendarTime aria-hidden="true" />{copy.joined(profileJoinedDateText(profile.joinedAt, locale))}</span>}</div>}{(followingCount !== undefined || followersCount !== undefined) && <div className="follow">{followButton('following', followingCount, copy.following)}{followButton('followers', followersCount, copy.followers)}</div>}{editing && <ProfileEditDialog collection={collection} copy={copy} onSave={nextProfile => { onProfileEdit(collection, nextProfile); setEditing(false) }} onCancel={() => setEditing(false)} />}</div>
 }
 
 function ProfileEditDialog({ collection, copy, onSave, onCancel }: { collection: Collection; copy: Copy; onSave: (profile: Profile) => void; onCancel: () => void }) {
