@@ -369,6 +369,8 @@ const twscrapePost = (tweet: JsonObject, tweetsById: Map<string, JsonObject>): P
   const username = handle(jsonString(user.username))
   const postId = jsonString(tweet.id_str) || jsonString(tweet.id)
   const rawQuoted = isObject(tweet.quotedTweet) ? tweet.quotedTweet : undefined
+  const rawRetweeted = isObject(tweet.retweetedTweet) ? tweet.retweetedTweet : undefined
+  const hasRetweetedPost = !!rawRetweeted || !!jsonString(tweet.retweetedTweetId) || !!jsonString(tweet.retweetedTweetIdStr)
   const raw = Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
   return {
     id: postId || createId('post'),
@@ -380,7 +382,7 @@ const twscrapePost = (tweet: JsonObject, tweetsById: Map<string, JsonObject>): P
     authorAvatarUrl: jsonString(user.profileImageUrl),
     postUrl: jsonString(tweet.url) || (postId && username ? `https://x.com/${username}/status/${postId}` : ''),
     language: jsonString(tweet.lang),
-    type: rawQuoted || tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : tweet.retweetedTweetId ? 'repost' : typeFromText(jsonString(tweet.rawContent)),
+    type: rawQuoted || tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : hasRetweetedPost ? 'repost' : typeFromText(jsonString(tweet.rawContent)),
     media: media.length ? media : undefined,
     hashtags: Array.isArray(tweet.hashtags) ? tweet.hashtags.map(jsonString).filter(Boolean) : [],
     urls: jsonArray(tweet.links).map(link => jsonString(link.expandedUrl) || jsonString(link.url)).filter(Boolean),
