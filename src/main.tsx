@@ -666,13 +666,12 @@ const postImportMergeKey = (post: Post) => {
   return `content:${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
 }
 type ImportMergeError = 'mixedTypesError' | 'accountIdentityMissing' | 'accountMismatch' | 'keywordIdentityMissing' | 'keywordMismatch' | 'audienceTypeMissing' | 'audienceTypeMismatch' | 'audienceOwnerMissing' | 'audienceOwnerMismatch'
-const collectionAccountIdentity = (collection: Collection) => {
-  const profileHandle = collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || ''
-  const postHandles = [...new Set(collection.posts.map(post => post.username?.trim().replace(/^@/, '').toLocaleLowerCase()).filter(Boolean))]
-  if (postHandles.length > 1 || (profileHandle && postHandles.length === 1 && profileHandle !== postHandles[0])) return ''
-  return profileHandle || postHandles[0] || ''
-}
 const collectionAccountUserIds = (collection: Collection) => [...new Set(collection.posts.map(post => post.authorId?.trim()).filter((value): value is string => !!value))]
+const sharedAccountUserIds = (collections: Collection[]) => {
+  if (!collections.length) return []
+  const firstIds = collectionAccountUserIds(collections[0])
+  return firstIds.filter(id => collections.slice(1).every(collection => collectionAccountUserIds(collection).includes(id)))
+}
 const collectionAccountHandles = (collection: Collection) => [...new Set([
   collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || '',
   (/^@?[a-z0-9_.]{1,30}$/i.test(collection.query?.trim() || '') ? collection.query.trim().replace(/^@/, '').toLocaleLowerCase() : ''),
@@ -1609,7 +1608,7 @@ function App() {
         if (type) latestAudienceByType.set(type, { collection, file: orderedFiles[index], index })
       })
       const savedAccountAudienceUsers = collections
-        .filter(collection => collection.dataKind !== 'audience' && collection.type === 'account' && collectionAccountIdentity(collection) === normalizedOwner)
+        .filter(collection => collection.dataKind !== 'audience' && collection.type === 'account' && collectionAccountHandles(collection).includes(normalizedOwner))
         .flatMap(collection => Object.values(collection.audiences || {}).map(users => withAudienceImageTimestamp(users, Date.parse(collection.importedAt) || 0)))
       const savedStandaloneAudienceUsers = collections
         .filter(collection => collection.dataKind === 'audience' && collection.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() === normalizedOwner)
@@ -1619,7 +1618,7 @@ function App() {
       const selectedTarget = targetCollectionId ? collections.find(collection => collection.id === targetCollectionId) : undefined
       if (targetCollectionId && !selectedTarget) throw new Error(copy.import.targetMissing)
       const accountCollection = selectedTarget?.dataKind !== 'audience' && selectedTarget?.type === 'account' ? selectedTarget : undefined
-      if (accountCollection && collectionAccountIdentity(accountCollection) !== normalizedOwner) throw new Error(copy.import.accountMismatch)
+      if (accountCollection && !collectionAccountHandles(accountCollection).includes(normalizedOwner)) throw new Error(copy.import.accountMismatch)
       if (selectedTarget?.dataKind === 'audience' && selectedTarget.audienceOwner?.replace(/^@/, '').toLocaleLowerCase() !== normalizedOwner) throw new Error(copy.import.audienceOwnerMismatch)
       if (selectedTarget && !accountCollection && selectedTarget.dataKind !== 'audience') throw new Error(copy.import.mixedTypesError)
       if (accountCollection) {
@@ -2701,7 +2700,7 @@ function ImportView({ copy, existingCollections, onImport, onBack, onMenu }: { c
   const matches = preview.length ? existingCollections.filter(collection => isAudience
     ? !!audienceOwner.trim() && (collection.dataKind === 'audience'
       ? audienceTypes.size === 1 && importMergeError([...preview.map(item => ({ ...item, audienceType: item.audienceType || audienceType || undefined, audienceOwner: item.audienceOwner || audienceOwner })), collection]) === null
-      : collection.type === 'account' && collectionAccountIdentity(collection) === audienceOwner.trim().replace(/^@/, '').toLowerCase())
+      : collection.type === 'account' && collectionAccountHandles(collection).includes(audienceOwner.trim().replace(/^@/, '').toLowerCase()))
     : collection.dataKind !== 'audience' && collection.type === kind && importMergeError([...preview, collection]) === null) : []
   const pick = (list: FileList | null) => {
     const selected = list ? [...list] : []
@@ -2723,7 +2722,11 @@ function ImportView({ copy, existingCollections, onImport, onBack, onMenu }: { c
       const nextKind = rows[0].type === 'account' ? 'account' : 'keyword'
       setPreview(rows); setKind(nextKind)
       const compatible = existingCollections.filter(collection => collection.dataKind !== 'audience' && collection.type === nextKind && importMergeError([...rows, collection]) === null)
-      if (compatible.length === 1) setTargetId(compatible[0].id)
+      const idMatched = nextKind === 'account' ? compatible.filter(collection => sharedAccountUserIds([...rows, collection]).length > 0)
+        .sort((a, b) => (b.importedAt || '').localeCompare(a.importedAt || ''))
+        : []
+      if (idMatched.length) setTargetId(idMatched[0].id)
+      else if (compatible.length === 1) setTargetId(compatible[0].id)
     }).catch(() => setError(copy.import.failure))
   }
   const submit = async () => {
@@ -2735,7 +2738,7 @@ function ImportView({ copy, existingCollections, onImport, onBack, onMenu }: { c
     finally { setLoading(false) }
   }
   const leftAction = onBack || onMenu
-  return <section className="import-screen" aria-busy={loading}>{loading && <div className="import-loading-layer" role="status"><span className="loading-spinner" /><b>{copy.import.loading}</b></div>}<header className="header"><button className="icon-button" onClick={leftAction} disabled={!leftAction} aria-label={onBack ? copy.detail.back : copy.menu}>{onBack ? <ChevronLeft /> : <Menu />}</button><strong className="header-title">{copy.titles.import}</strong><span /></header><div className="import-content"><div className="import-intro"><div className="import-icon"><FileUp /></div><h1>{copy.import.title}</h1><p>{copy.import.body}</p></div><label className="drop-zone"><input type="file" accept=".csv,.xml,.json,.jsonl,.xlsx,.xls" multiple onChange={event => pick(event.target.files)} />{files.length ? <><b>{files.map(file => file.name).join(', ')}</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024).toFixed(1)} KB · {copy.import.changeFile}</span></> : <><strong>⇧</strong><b>{copy.import.chooseFile}</b><span>CSV / XML / JSON / XLSX（複数選択可）</span></>}</label>{files.length > 0 && <div className="import-options">{isAudience ? <><label>{copy.import.audienceType}<select value={audienceType} onChange={event => setAudienceType(event.target.value as AudienceType | '')}><option value="">—</option><option value="followers">{copy.import.audienceFollowers}</option><option value="following">{copy.import.audienceFollowing}</option><option value="verified_followers">{copy.import.audienceVerifiedFollowers}</option></select></label><label>{copy.import.audienceOwner}<input value={audienceOwner} onChange={event => setAudienceOwner(event.target.value)} placeholder={copy.import.audienceOwnerPlaceholder} /></label></> : <label>{copy.import.kind}<select value={kind} onChange={event => setKind(event.target.value as CollectionType)}><option value="account">{copy.labels.account}</option><option value="keyword">{copy.labels.keyword}</option><option value="hashtag">{copy.labels.hashtag}</option></select></label>}<label>{copy.import.titleLabel}<input value={title} onChange={event => setTitle(event.target.value)} placeholder={copy.import.titlePlaceholder} /></label>{matches.length > 0 && <label>{copy.import.mergeTarget}<select value={targetId} onChange={event => setTargetId(event.target.value)}><option value="">{copy.import.createNewCollection}</option>{matches.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>}</div>}{error && <p className="error">{error}</p>}<button className="primary-button" disabled={!files.length || loading || !!error} onClick={submit}>{loading ? copy.import.loading : copy.import.submit}</button><p className="privacy">{copy.import.privacy}</p><details className="import-sources"><summary>{copy.import.sourcesTitle}</summary><p>{copy.import.sourcesLead}</p><ul className="import-source-list"><li><a href="https://developer.x.com/en/docs/x-api" target="_blank" rel="noreferrer">{copy.import.sourceOfficialTitle}</a><em>{copy.import.sourceOfficialBody}</em></li><li><a href="https://github.com/ha-3-et/xporter-extension" target="_blank" rel="noreferrer">{copy.import.sourceXporterTitle}</a><em>{copy.import.sourceXporterBody}</em></li></ul></details></div></section>
+  return <section className="import-screen" aria-busy={loading}>{loading && <div className="import-loading-layer" role="status"><span className="loading-spinner" /><b>{copy.import.loading}</b></div>}<header className="header"><button className="icon-button" onClick={leftAction} disabled={!leftAction} aria-label={onBack ? copy.detail.back : copy.menu}>{onBack ? <ChevronLeft /> : <Menu />}</button><strong className="header-title">{copy.titles.import}</strong><span /></header><div className="import-content"><div className="import-intro"><div className="import-icon"><FileUp /></div><h1>{copy.import.title}</h1><p>{copy.import.body}</p></div><label className="drop-zone"><input type="file" accept=".csv,.xml,.json,.jsonl,.xlsx,.xls" multiple onChange={event => pick(event.target.files)} />{files.length ? <><b>{files.map(file => file.name).join(', ')}</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024).toFixed(1)} KB · {copy.import.changeFile}</span></> : <><strong>⇧</strong><b>{copy.import.chooseFile}</b><span>CSV / XML / JSON / XLSX（複数選択可）</span></>}</label>{files.length > 0 && <div className="import-options">{isAudience ? <><label>{copy.import.audienceType}<select value={audienceType} onChange={event => setAudienceType(event.target.value as AudienceType | '')}><option value="">—</option><option value="followers">{copy.import.audienceFollowers}</option><option value="following">{copy.import.audienceFollowing}</option></select></label><label>{copy.import.audienceOwner}<input value={audienceOwner} onChange={event => setAudienceOwner(event.target.value)} placeholder={copy.import.audienceOwnerPlaceholder} /></label></> : <label>{copy.import.kind}<select value={kind} onChange={event => setKind(event.target.value as CollectionType)}><option value="account">{copy.labels.account}</option><option value="keyword">{copy.labels.keyword}</option><option value="hashtag">{copy.labels.hashtag}</option></select></label>}<label>{copy.import.titleLabel}<input value={title} onChange={event => setTitle(event.target.value)} placeholder={copy.import.titlePlaceholder} /></label>{matches.length > 0 && <label>{copy.import.mergeTarget}<select value={targetId} onChange={event => setTargetId(event.target.value)}><option value="">{copy.import.createNewCollection}</option>{matches.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>}</div>}{error && <p className="error">{error}</p>}<button className="primary-button" disabled={!files.length || loading || !!error} onClick={submit}>{loading ? copy.import.loading : copy.import.submit}</button><p className="privacy">{copy.import.privacy}</p><details className="import-sources"><summary>{copy.import.sourcesTitle}</summary><p>{copy.import.sourcesLead}</p><ul className="import-source-list"><li><a href="https://developer.x.com/en/docs/x-api" target="_blank" rel="noreferrer">{copy.import.sourceOfficialTitle}</a><em>{copy.import.sourceOfficialBody}</em></li><li><a href="https://github.com/ha-3-et/xporter-extension" target="_blank" rel="noreferrer">{copy.import.sourceXporterTitle}</a><em>{copy.import.sourceXporterBody}</em></li></ul></details></div></section>
 }
 
 function SettingsView({ theme, language, font, appLanguage, copy, setTheme, setLanguage, setFont, onClearBookmarks }: { theme: Theme; language: LanguageSetting; font: FontSetting; appLanguage: AppLanguage; copy: Copy; setTheme: (t: Theme) => void; setLanguage: (t: LanguageSetting) => void; setFont: (t: FontSetting) => void; onClearBookmarks: () => void }) {
