@@ -665,6 +665,21 @@ const collectionAccountIdentity = (collection: Collection) => {
   if (postHandles.length > 1 || (profileHandle && postHandles.length === 1 && profileHandle !== postHandles[0])) return ''
   return profileHandle || postHandles[0] || ''
 }
+const collectionAccountUserIds = (collection: Collection) => [...new Set(collection.posts.map(post => post.authorId?.trim()).filter((value): value is string => !!value))]
+const collectionAccountHandles = (collection: Collection) => [...new Set([
+  collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || '',
+  ...collection.posts.map(post => post.username?.trim().replace(/^@/, '').toLocaleLowerCase() || '')
+].filter(Boolean))]
+const accountsMatchForMerge = (collections: Collection[]) => {
+  const userIds = collections.map(collectionAccountUserIds)
+  if (userIds.some(ids => ids.length > 1)) return false
+  const knownIds = [...new Set(userIds.flat())]
+  if (knownIds.length > 1) return false
+  if (userIds.every(ids => ids.length === 1)) return true
+  const handles = collections.map(collectionAccountHandles)
+  if (handles.some(values => !values.length)) return false
+  return handles.slice(1).every(values => values.some(value => handles[0].includes(value)))
+}
 const collectionKeywordIdentity = (collection: Collection) => {
   const query = (collection.query || '').trim().normalize('NFKC').toLocaleLowerCase()
   return /^(?:検索結果|search results?)$/.test(query) ? '' : query
@@ -684,9 +699,8 @@ const importMergeError = (collections: Collection[]): ImportMergeError | null =>
   const types = new Set(collections.map(collection => collection.type))
   if (types.size > 1) return 'mixedTypesError'
   if (collections[0].type === 'account') {
-    const identities = collections.map(collectionAccountIdentity)
-    if (identities.some(identity => !identity)) return 'accountIdentityMissing'
-    return new Set(identities).size > 1 ? 'accountMismatch' : null
+    if (collections.some(collection => !collectionAccountHandles(collection).length && !collectionAccountUserIds(collection).length)) return 'accountIdentityMissing'
+    return accountsMatchForMerge(collections) ? null : 'accountMismatch'
   }
   const identities = collections.map(collectionKeywordIdentity)
   if (identities.some(identity => !identity)) return 'keywordIdentityMissing'
