@@ -565,15 +565,16 @@ button:disabled:hover {
   position: absolute;
   z-index: 5;
   top: 0px;
-  left: 50px;
+  left: 50%;
   width: 164px;
   padding: 4px 0;
   border: 1px solid #eff3f4;
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 4px 18px rgba(15, 20, 25, 0.14);
+  transform: translateX(-50%);
   transform-origin: top center;
-  animation: menuReveal 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: sortMenuReveal 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sort-submenu {
   z-index: 6;
@@ -4532,6 +4533,18 @@ button:disabled:hover {
     opacity: 1;
     clip-path: inset(0 0 0 0 round 13px);
     transform: translateY(0);
+  }
+}
+@keyframes sortMenuReveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0 round 13px);
+    transform: translate(-50%, -2px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 13px);
+    transform: translate(-50%, 0);
   }
 }
 @keyframes pushin {

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/standard.css'
 import '@fontsource-variable/noto-sans-jp/wght.css'
 import Papa from 'papaparse'
-import { IconCameraPlus, IconClockHour4, IconHeart, IconLetterCase } from '@tabler/icons-react'
+import { IconCameraPlus, IconHeart, IconLetterCase, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
 import { Bookmark, ChevronDown, ChevronLeft, ChevronUp, Copy as CopyIcon, Ellipsis, ExternalLink, FileText, FileUp, Image, Languages, Menu, Play, Search, Sun, X } from 'lucide-react'
 import { createId } from './id'
 import { importFile, importText } from './importers'
@@ -16,7 +16,7 @@ type Theme = 'light' | 'dark' | 'system'
 type LanguageSetting = 'auto' | 'ja' | 'en'
 type FontSetting = 'noto' | 'system'
 type AppLanguage = Exclude<LanguageSetting, 'auto'>
-type SortMode = 'newest' | 'popular'
+type SortMode = 'newest' | 'oldest' | 'popular'
 type TimelineTab = 'posts' | 'replies' | 'reposts' | 'media'
 type NavIconName = 'home' | 'bookmark' | 'layout-grid' | 'file-import' | 'settings' | 'info-circle'
 type SettingsState = { theme?: Theme; language?: LanguageSetting; font?: FontSetting | 'twitter' | 'inter' }
@@ -932,7 +932,7 @@ const messages = {
     search: '検索',
     brandCounts: (posts: number, collections: number, locale: string) => `${numberText(posts, locale)} 件のツイート\n${numberText(collections, locale)} 件のコレクション`,
     labels: { account: 'アカウント', keyword: 'キーワード', hashtag: 'ハッシュタグ' } satisfies Record<CollectionType, string>,
-    tabs: { posts: 'ツイート', replies: '返信', reposts: 'リツイート', media: 'メディア', latest: '最新', popular: '人気', sort: '並べ替え', newest: '新しい順' },
+    tabs: { posts: 'ツイート', replies: '返信', reposts: 'リツイート', media: 'メディア', latest: '最新', popular: '人気', sort: '並べ替え', newest: '新しい順', oldest: '古い順' },
     searchTabs: { top: '話題のツイート', latest: '最新', media: 'メディア' },
     searchEmpty: { title: (query: string) => query ? `「${query}」の検索結果はありません` : '検索結果はありません', body: '別のキーワードを検索するか、検索条件を確認してください。' },
     advancedSearch: {
@@ -1136,7 +1136,7 @@ const messages = {
     search: 'Search',
     brandCounts: (posts: number, collections: number, locale: string) => `${numberText(posts, locale)} Posts\n${numberText(collections, locale)} Collections`,
     labels: { account: 'Account', keyword: 'Keyword', hashtag: 'Hashtag' } satisfies Record<CollectionType, string>,
-    tabs: { posts: 'Posts', replies: 'Replies', reposts: 'Retweets', media: 'Media', latest: 'Latest', popular: 'Popular', sort: 'Sort', newest: 'Newest' },
+    tabs: { posts: 'Posts', replies: 'Replies', reposts: 'Retweets', media: 'Media', latest: 'Latest', popular: 'Popular', sort: 'Sort', newest: 'Newest', oldest: 'Oldest' },
     searchTabs: { top: 'Top', latest: 'Latest', media: 'Media' },
     searchEmpty: { title: (query: string) => query ? `No results for "${query}"` : 'No results', body: 'Try searching for another keyword or checking your search terms.' },
     advancedSearch: {
@@ -2246,8 +2246,9 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
     return filtered.map(({ post }) => post).sort((a, b) => {
       if (searchMode && tab === 'posts') return trendingScore(b) - trendingScore(a) || dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
       if (searchMode && tab === 'replies') return dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
-      const popular = tab === 'posts' && sortMode === 'popular'
-      return popular ? popularScore(b) - popularScore(a) || dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt) : dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
+      const popular = sortMode === 'popular'
+      const oldest = sortMode === 'oldest'
+      return popular ? popularScore(b) - popularScore(a) || dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt) : oldest ? dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt) : dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
     })
   }, [searchablePosts, parsedQuery, searchMode, advancedFilters, advancedActive, tab, sortMode, account])
   useEffect(() => setVisibleCount(timelinePageSize), [collection.id, searchKey, tab, sortMode, advancedActive])
@@ -2263,6 +2264,9 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   }, [posts.length, visibleCount])
   const visiblePosts = useMemo(() => posts.slice(0, visibleCount), [posts, visibleCount])
   const tabs = account ? [['posts', copy.tabs.posts], ['replies', copy.tabs.replies], ...(hasReposts ? [['reposts', copy.tabs.reposts]] : []), ['media', copy.tabs.media]] : [['posts', copy.tabs.latest], ['media', copy.tabs.media]]
+  const activeTabLabel = tabs.find(([key]) => key === tab)?.[1] || copy.tabs.posts
+  const activeTabIndex = Math.max(0, tabs.findIndex(([key]) => key === tab))
+  const sortMenuPosition = { left: `clamp(82px, ${((activeTabIndex + 0.5) / tabs.length) * 100}%, calc(100% - 82px))` }
   const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['media', copy.searchTabs.media]]
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
   const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
@@ -2284,16 +2288,16 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const chooseSort = (mode: SortMode) => {
     setSortOpen(false)
     setSortSubmenuOpen(false)
-    if (mode === sortMode && tab === 'posts') return
-    withTimelineLoading(() => { setSortMode(mode); setTab('posts'); scrollTimelineTop() })
+    if (mode === sortMode) return
+    withTimelineLoading(() => { setSortMode(mode); scrollTimelineTop() })
   }
   const togglePostsMenu = () => {
     setSortSubmenuOpen(false)
     setSortOpen(v => !v)
   }
   return <section className={`screen ${searchMode ? 'search-results-screen' : ''}`}>{!searchMode && <CollectionHero collection={collection} copy={copy} locale={locale} onProfileEdit={onProfileEdit} onAudienceSelect={onAudienceSelect} />}
-    <div className="tab-area"><div className="tab-row">{searchMode ? searchTabs.map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => chooseTab(key as TimelineTab)}>{label}</button>) : tabs.map(([key, label]) => <button key={key} className={`${tab === key ? 'active' : ''} ${key === 'posts' ? 'sort-tab' : ''}`} onClick={() => key === 'posts' ? (tab === 'posts' ? togglePostsMenu() : chooseTab('posts')) : chooseTab(key as typeof tab)}>{key === 'posts' && tab === 'posts' ? <span>{label}<TabCaret /></span> : label}</button>)}</div>
-      {!searchMode && sortOpen && <><button className="sort-scrim" aria-label={copy.cancel} onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }} /><div className={`sort-menu ${sortSubmenuOpen ? 'sort-menu-blocked' : ''}`}><button className={tab === 'posts' ? 'selected' : ''} onClick={() => { setTab('posts'); setSortOpen(false); setSortSubmenuOpen(false); scrollTimelineTop() }}>{copy.tabs.posts}<SortCheckIcon /></button><button className={sortSubmenuOpen ? 'active-branch' : ''} onClick={() => setSortSubmenuOpen(true)}>{copy.tabs.sort}<SortNextIcon /></button></div>{sortSubmenuOpen && <div className="sort-menu sort-submenu"><button className={sortMode === 'newest' ? 'selected' : ''} onClick={() => chooseSort('newest')}><IconClockHour4 stroke={1.5} /> {copy.tabs.newest}<SortCheckIcon /></button><button className={sortMode === 'popular' ? 'selected' : ''} onClick={() => chooseSort('popular')}><IconHeart stroke={2} /> {copy.tabs.popular}<SortCheckIcon /></button></div>}</>}
+    <div className="tab-area"><div className="tab-row">{searchMode ? searchTabs.map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => chooseTab(key as TimelineTab)}>{label}</button>) : tabs.map(([key, label]) => <button key={key} className={`${tab === key ? 'active sort-tab' : ''}`} onClick={() => key === tab ? togglePostsMenu() : chooseTab(key as TimelineTab)}>{key === tab ? <span>{label}<TabCaret /></span> : label}</button>)}</div>
+      {!searchMode && sortOpen && <><button className="sort-scrim" aria-label={copy.cancel} onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }} /><div className={`sort-menu ${sortSubmenuOpen ? 'sort-menu-blocked' : ''}`} style={sortMenuPosition}><button className="selected" onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }}>{activeTabLabel}<SortCheckIcon /></button><button className={sortSubmenuOpen ? 'active-branch' : ''} onClick={() => setSortSubmenuOpen(true)}>{copy.tabs.sort}<SortNextIcon /></button></div>{sortSubmenuOpen && <div className="sort-menu sort-submenu" style={sortMenuPosition}><button className={sortMode === 'newest' ? 'selected' : ''} onClick={() => chooseSort('newest')}><IconSortDescending stroke={1.5} /> {copy.tabs.newest}<SortCheckIcon /></button><button className={sortMode === 'oldest' ? 'selected' : ''} onClick={() => chooseSort('oldest')}><IconSortAscending stroke={1.5} /> {copy.tabs.oldest}<SortCheckIcon /></button><button className={sortMode === 'popular' ? 'selected' : ''} onClick={() => chooseSort('popular')}><IconHeart stroke={2} /> {copy.tabs.popular}<SortCheckIcon /></button></div>}</>}
     </div>
     {!searchMode && !account && <div className="results-line">{copy.postCount(collection.posts.length, locale)}</div>}
     <div className="timeline">{tabLoading ? <div className="timeline-loading"><span /></div> : <>{renderedPosts}{visibleCount < posts.length && <div className="timeline-loading more-loading"><span /></div>}{posts.length === 0 && (searchMode ? <SearchEmpty query={deferredQuery} copy={copy} /> : <div className="no-posts">{copy.noPosts}</div>)}</>}</div>
