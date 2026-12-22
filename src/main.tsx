@@ -1687,7 +1687,12 @@ function App() {
           const importedHistory = importedCollections.filter(collection => (collection.audienceType || audienceType) === type).map(collection => collection.people || [])
           nextAudiences[type] = audienceSnapshotWithLatestAvatars(latest.collection.people || [], importFileTimestamp(latest.file), ...savedAvatarHistory, ...importedHistory)
         }
-        const updatedAccount = { ...accountCollection, audiences: nextAudiences }
+        const updatedProfile = {
+          ...(accountCollection.accountProfile || {}),
+          ...(latestAudienceByType.has('following') ? { followingCount: nextAudiences.following?.length || 0 } : {}),
+          ...(latestAudienceByType.has('followers') ? { followersCount: nextAudiences.followers?.length || 0 } : {})
+        }
+        const updatedAccount = { ...accountCollection, audiences: nextAudiences, accountProfile: updatedProfile }
         const relatedIds = new Set(relatedLists.map(collection => collection.id))
         setCollections(prev => prev.map(collection => collection.id === accountCollection.id ? updatedAccount : collection).filter(collection => !relatedIds.has(collection.id)))
         setActiveId(accountCollection.id)
