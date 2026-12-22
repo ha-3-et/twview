@@ -796,7 +796,17 @@ export async function importText(content: string | ArrayBuffer, filename: string
   }, error: reject }))
 }
 
-export async function importFile(file: File): Promise<ImportResult> {
+const importFileCache = new WeakMap<File, Promise<ImportResult>>()
+export function importFile(file: File): Promise<ImportResult> {
+  const cached = importFileCache.get(file)
+  if (cached) return cached
+  const pending = (async () => {
   const isSpreadsheet = /\.(xlsx|xls)$/i.test(file.name)
   return importText(isSpreadsheet ? await file.arrayBuffer() : await file.text(), file.name)
+  })().catch(error => {
+    importFileCache.delete(file)
+    throw error
+  })
+  importFileCache.set(file, pending)
+  return pending
 }

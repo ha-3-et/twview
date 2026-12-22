@@ -1394,8 +1394,18 @@ function App() {
 
   useEffect(() => {
     if (!collectionsStorageReady) return
-    const saved = saveCollections(collections)
     const withoutSource = collectionsWithoutSourceText(collections)
+    if (collections.some(isLargeCollection)) {
+      const compactCollections = collectionsWithoutRawRows(withoutSource)
+      void saveCollectionsToDatabase(compactCollections).then(databaseSaved => {
+        if (!databaseSaved) {
+          const localSaved = saveJson(collectionsKey, compactCollections)
+          if (!localSaved) setToast('データが大きすぎるため、このブラウザに保存できませんでした')
+        }
+      })
+      return
+    }
+    const saved = saveCollections(collections)
     const databaseCopy = saved === 'compact' || saved === 'failed' ? collectionsWithoutRawRows(withoutSource) : saved === 'without-source' ? withoutSource : collections
     void saveCollectionsToDatabase(databaseCopy).then(databaseSaved => {
       if (saved === 'failed' && !databaseSaved) setToast('データが大きすぎるため、このブラウザに保存できませんでした')
