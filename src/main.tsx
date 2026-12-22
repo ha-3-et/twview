@@ -658,6 +658,13 @@ const normalizedPostUrl = (url?: string) => (url || '')
   .replace(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com/i, 'https://x.com')
   .replace(/\/$/, '')
   .toLowerCase()
+const postImportMergeKey = (post: Post) => {
+  const urlId = /\/status\/(\d+)/i.exec(post.postUrl || '')?.[1]
+  const postId = urlId || (/^\d+$/.test(post.id) ? post.id : '')
+  if (postId) return `id:${postId}`
+  if (post.postUrl) return `url:${normalizedPostUrl(post.postUrl)}`
+  return `content:${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
+}
 type ImportMergeError = 'mixedTypesError' | 'accountIdentityMissing' | 'accountMismatch' | 'keywordIdentityMissing' | 'keywordMismatch' | 'audienceTypeMissing' | 'audienceTypeMismatch' | 'audienceOwnerMissing' | 'audienceOwnerMismatch'
 const collectionAccountIdentity = (collection: Collection) => {
   const profileHandle = collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || ''
@@ -668,14 +675,15 @@ const collectionAccountIdentity = (collection: Collection) => {
 const collectionAccountUserIds = (collection: Collection) => [...new Set(collection.posts.map(post => post.authorId?.trim()).filter((value): value is string => !!value))]
 const collectionAccountHandles = (collection: Collection) => [...new Set([
   collection.accountProfile?.username?.trim().replace(/^@/, '').toLocaleLowerCase() || '',
+  (/^@?[a-z0-9_.]{1,30}$/i.test(collection.query?.trim() || '') ? collection.query.trim().replace(/^@/, '').toLocaleLowerCase() : ''),
   ...collection.posts.map(post => post.username?.trim().replace(/^@/, '').toLocaleLowerCase() || '')
 ].filter(Boolean))]
 const accountsMatchForMerge = (collections: Collection[]) => {
   const userIds = collections.map(collectionAccountUserIds)
-  if (userIds.some(ids => ids.length > 1)) return false
-  const knownIds = [...new Set(userIds.flat())]
-  if (knownIds.length > 1) return false
-  if (userIds.every(ids => ids.length === 1)) return true
+  const nonEmptyIdSets = userIds.filter(ids => ids.length > 0)
+  const hasSharedId = nonEmptyIdSets.length > 0 && nonEmptyIdSets[0].some(id => nonEmptyIdSets.every(ids => ids.includes(id)))
+  if (hasSharedId) return true
+  if (userIds.every(ids => ids.length > 0)) return false
   const handles = collections.map(collectionAccountHandles)
   if (handles.some(values => !values.length)) return false
   return handles.slice(1).every(values => values.some(value => handles[0].includes(value)))
@@ -1721,19 +1729,14 @@ function App() {
       : 0
     for (const post of [...(targetCollection?.posts || [])].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
       rememberPostAvatars(post, targetAvatarTimestamp)
-      const key = post.postUrl
-        ? normalizedPostUrl(post.postUrl)
-        : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
-      postsByKey.set(key, post)
+      postsByKey.set(postImportMergeKey(post), post)
     }
     rememberProfileAvatars(targetCollection?.accountProfile, targetAvatarTimestamp)
     for (const [importIndex, imported] of importedCollections.entries()) {
       const importedAvatarTimestamp = importFileTimestamp(orderedFiles[importIndex])
       for (const post of [...imported.posts].sort((a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt))) {
         rememberPostAvatars(post, importedAvatarTimestamp)
-        const key = post.postUrl
-          ? normalizedPostUrl(post.postUrl)
-          : `${post.createdAt}|${normalizeHandle(post.username)}|${post.text.trim()}`.toLocaleLowerCase()
+        const key = postImportMergeKey(post)
         const existing = postsByKey.get(key)
         if (!existing) postsByKey.set(key, post)
         else {

@@ -382,7 +382,7 @@ const twscrapePost = (tweet: JsonObject, tweetsById: Map<string, JsonObject>): P
     authorAvatarUrl: jsonString(user.profileImageUrl),
     postUrl: jsonString(tweet.url) || (postId && username ? `https://x.com/${username}/status/${postId}` : ''),
     language: jsonString(tweet.lang),
-    type: rawQuoted || tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : hasRetweetedPost ? 'repost' : typeFromText(jsonString(tweet.rawContent)),
+    type: hasRetweetedPost ? 'repost' : rawQuoted || tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : typeFromText(jsonString(tweet.rawContent)),
     media: media.length ? media : undefined,
     hashtags: Array.isArray(tweet.hashtags) ? tweet.hashtags.map(jsonString).filter(Boolean) : [],
     urls: jsonArray(tweet.links).map(link => jsonString(link.expandedUrl) || jsonString(link.url)).filter(Boolean),
