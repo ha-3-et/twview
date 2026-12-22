@@ -86,7 +86,8 @@ const xporterKeys = {
   links: ['リンク', 'Links', 'links', 'URLs', 'urls', 'Link URLs'],
   hashtags: ['ハッシュタグ', 'Hashtags', 'hashtags'],
   mediaUrl: ['メディアURL', 'Media_URL', 'media_url', 'MediaURL', 'mediaUrls', 'media_urls', 'Media URL', 'Media URLs'],
-  mediaType: ['メディア種類', 'Media_Type', 'media_type', 'MediaType', 'Media Type']
+  mediaType: ['メディア種類', 'Media_Type', 'media_type', 'MediaType', 'Media Type'],
+  mediaAltText: ['メディアの代替テキスト', 'Media_Alt_Text', 'media_alt_text', 'Media Alt Text']
 } as const
 const xporterField = (row: Row, field: keyof typeof xporterKeys) => firstOf([row], xporterKeys[field]) || ''
 const xporterUserKeys = {
@@ -142,9 +143,10 @@ const handle = (value: string) => value.trim().replace(/^@/, '')
 const statusIdFromUrl = (value: string) => /\/status\/(\d+)/.exec(value)?.[1] ?? ''
 const resolvedPostId = (value: string, postUrl = '', prefix = 'post') => id(value) || statusIdFromUrl(postUrl) || createId(prefix)
 const mediaKind = (value: string) => /video|動画|mp4|mov|webm|m3u8/i.test(value) ? 'video' : 'image'
-const mediaFrom = (urlValue: string, typeValue = ''): Media[] => {
+const mediaFrom = (urlValue: string, typeValue = '', altTextValue = ''): Media[] => {
   const typeFromValue = typeValue ? mediaKind(typeValue) : ''
-  return mediaValues(urlValue).map(url => ({ url, type: mediaTypeFromUrl(url) || typeFromValue || undefined }))
+  const altTexts = values(altTextValue)
+  return mediaValues(urlValue).map((url, index) => ({ url, type: mediaTypeFromUrl(url) || typeFromValue || undefined, altText: altTexts[index] || undefined }))
 }
 const formatUrl = (row: Row) => {
   const original = text(row, 'Tweet_URL')
@@ -226,7 +228,8 @@ const xApiMediaFromObject = (media: JsonObject): Media | undefined => {
   if (!url) return undefined
   const explicitType = jsonString(media.type)
   const type = videoVariant ? 'video' : explicitType === 'photo' ? 'image' : explicitType || mediaTypeFromUrl(url) || undefined
-  return { url, type }
+  const altText = jsonString(media.alt_text) || jsonString(media.altText) || undefined
+  return { url, type, ...(altText ? { altText } : {}) }
 }
 const xApiUserMaps = (root: JsonObject): Map<string, JsonObject> => {
   const includes = isObject(root.includes) ? root.includes : {}
@@ -284,6 +287,7 @@ const xApiEmbeddedPost = (tweet: JsonObject | undefined, usersById: Map<string, 
     likeCount: jsonNumber(metrics.like_count),
     viewCount: jsonNumber(metrics.impression_count),
     quoteCount: jsonNumber(metrics.quote_count),
+    sourceBookmarkCount: jsonNumber(metrics.bookmark_count),
     media: media.length ? media : undefined
   }
 }
@@ -317,10 +321,118 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
     viewCount: jsonNumber(metrics.impression_count),
     quoteCount: jsonNumber(metrics.quote_count),
     sourceBookmarkCount: jsonNumber(metrics.bookmark_count),
+    conversationId: jsonString(tweet.conversation_id) || undefined,
     replyToPostId: repliedRef ? jsonString(repliedRef.id) : undefined,
     repliedPost: xApiEmbeddedPost(repliedTweet, usersById, mediaByKey),
     quotedPost: xApiEmbeddedPost(quotedTweet, usersById, mediaByKey),
     raw: Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
+  }
+}
+const twscrapeMedia = (tweet: JsonObject): Media[] => {
+  const media = isObject(tweet.media) ? tweet.media : {}
+  return ['photos', 'videos', 'animated'].flatMap((key) => jsonArray(media[key]).flatMap((item) => {
+    const url = jsonString(item.url) || jsonString(item.previewUrl) || jsonString(item.preview_url)
+    if (!url) return []
+    const type = key === 'photos' ? 'image' : key === 'animated' ? 'gif' : 'video'
+    const posterUrl = jsonString(item.thumbnailUrl) || jsonString(item.thumbnail_url) || undefined
+    const altText = jsonString(item.altText) || jsonString(item.alt_text) || undefined
+    return [{ url: cleanMediaUrl(url), type, ...(posterUrl ? { posterUrl: cleanMediaUrl(posterUrl) } : {}), ...(altText ? { altText } : {}) }]
+  }))
+}
+const twscrapeEmbeddedPost = (tweet: JsonObject | undefined): EmbeddedPost | undefined => {
+  if (!tweet) return undefined
+  const user = isObject(tweet.user) ? tweet.user : {}
+  const media = twscrapeMedia(tweet)
+  const username = handle(jsonString(user.username))
+  const id = jsonString(tweet.id_str) || jsonString(tweet.id)
+  return {
+    id,
+    text: jsonString(tweet.rawContent),
+    createdAt: normalizeDate(jsonString(tweet.date)),
+    authorName: jsonString(user.displayname),
+    username,
+    postUrl: jsonString(tweet.url) || (id && username ? `https://x.com/${username}/status/${id}` : ''),
+    type: tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : 'tweet',
+    replyCount: jsonNumber(tweet.replyCount),
+    repostCount: jsonNumber(tweet.retweetCount),
+    likeCount: jsonNumber(tweet.likeCount),
+    viewCount: jsonNumber(tweet.viewCount),
+    quoteCount: jsonNumber(tweet.quoteCount),
+    sourceBookmarkCount: jsonNumber(tweet.bookmarkedCount),
+    media: media.length ? media : undefined,
+    quotedPost: twscrapeEmbeddedPost(isObject(tweet.quotedTweet) ? tweet.quotedTweet : undefined)
+  }
+}
+const twscrapePost = (tweet: JsonObject, tweetsById: Map<string, JsonObject>): Post => {
+  const user = isObject(tweet.user) ? tweet.user : {}
+  const media = twscrapeMedia(tweet)
+  const username = handle(jsonString(user.username))
+  const postId = jsonString(tweet.id_str) || jsonString(tweet.id)
+  const rawQuoted = isObject(tweet.quotedTweet) ? tweet.quotedTweet : undefined
+  const raw = Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
+  return {
+    id: postId || createId('post'),
+    text: jsonString(tweet.rawContent),
+    createdAt: normalizeDate(jsonString(tweet.date)),
+    authorId: jsonString(user.id_str) || jsonString(user.id),
+    authorName: jsonString(user.displayname),
+    username,
+    authorAvatarUrl: jsonString(user.profileImageUrl),
+    postUrl: jsonString(tweet.url) || (postId && username ? `https://x.com/${username}/status/${postId}` : ''),
+    language: jsonString(tweet.lang),
+    type: rawQuoted || tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : tweet.retweetedTweetId ? 'repost' : typeFromText(jsonString(tweet.rawContent)),
+    media: media.length ? media : undefined,
+    hashtags: Array.isArray(tweet.hashtags) ? tweet.hashtags.map(jsonString).filter(Boolean) : [],
+    urls: jsonArray(tweet.links).map(link => jsonString(link.expandedUrl) || jsonString(link.url)).filter(Boolean),
+    replyCount: jsonNumber(tweet.replyCount),
+    repostCount: jsonNumber(tweet.retweetCount),
+    likeCount: jsonNumber(tweet.likeCount),
+    viewCount: jsonNumber(tweet.viewCount),
+    quoteCount: jsonNumber(tweet.quoteCount),
+    sourceBookmarkCount: jsonNumber(tweet.bookmarkedCount),
+    conversationId: jsonString(tweet.conversationIdStr) || jsonString(tweet.conversationId),
+    replyToPostId: jsonString(tweet.inReplyToTweetId) || undefined,
+    replyToUsername: isObject(tweet.inReplyToUser) ? jsonString(tweet.inReplyToUser.username) : undefined,
+    repliedPost: twscrapeEmbeddedPost(isObject(tweet.replyParent) ? tweet.replyParent : tweetsById.get(jsonString(tweet.inReplyToTweetId))),
+    quotedPost: twscrapeEmbeddedPost(rawQuoted),
+    raw
+  }
+}
+const buildTwscrapeCollection = (tweets: JsonObject[], filename: string): ImportResult => {
+  const tweetsById = new Map<string, JsonObject>(tweets.map((tweet): [string, JsonObject] => [jsonString(tweet.id_str) || jsonString(tweet.id), tweet]).filter(([id]) => !!id))
+  const posts = tweets.map(tweet => twscrapePost(tweet, tweetsById)).filter(post => post.id && (post.text || post.media?.length))
+  if (!posts.length) throw new Error('twscrape JSONLから投稿を見つけられませんでした。')
+  const unique = new Map<string, Post>()
+  posts.forEach(post => {
+    const key = dedupeKey(post)
+    const existing = unique.get(key)
+    unique.set(key, existing ? mergeDuplicatePost(existing, post) : post)
+  })
+  const sortedPosts = [...unique.values()].sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
+  const firstPost = sortedPosts[0]
+  const firstTweet = tweets.find(tweet => (jsonString(tweet.id_str) || jsonString(tweet.id)) === firstPost.id) || tweets[0]
+  const user = isObject(firstTweet.user) ? firstTweet.user : {}
+  const username = handle(jsonString(user.username))
+  const displayName = jsonString(user.displayname)
+  const accountProfile: Profile = {
+    displayName,
+    username,
+    avatarUrl: jsonString(user.profileImageUrl),
+    headerImageUrl: jsonString(user.profileBannerUrl),
+    bio: jsonString(user.rawDescription),
+    location: jsonString(user.location),
+    joinedAt: normalizeDate(jsonString(user.created)),
+    followersCount: jsonNumber(user.followersCount),
+    followingCount: jsonNumber(user.friendsCount)
+  }
+  return {
+    collection: {
+      id: createId('collection'), type: 'account', title: displayName || (username ? `@${username}` : 'twscrape'),
+      query: username || displayName || 'twscrape', posts: sortedPosts, accountProfile,
+      sourceName: filename, sourceFormat: 'JSON', importedAt: new Date().toISOString()
+    },
+    source: 'twscrape JSONL',
+    warnings: []
   }
 }
 const buildXApiCollection = (json: unknown, filename: string): ImportResult => {
@@ -397,14 +509,16 @@ const xporterEmbeddedPost = (row: Row, prefix: string): EmbeddedPost | undefined
   const tweetText = contentText(row, `${prefix}: 本文`)
   const postUrl = text(row, `${prefix}: 投稿URL`)
   if (!postId && !tweetText && !postUrl) return undefined
-  const media = mediaFrom(text(row, `${prefix}: メディアURL`), text(row, `${prefix}: メディア種類`))
+  const media = mediaFrom(text(row, `${prefix}: メディアURL`), text(row, `${prefix}: メディア種類`), text(row, `${prefix}: メディアの代替テキスト`))
+  const quotedPost = prefix === '返信先の投稿' ? xporterEmbeddedPost(row, '返信先投稿内の引用') : undefined
   return {
     id: resolvedPostId(postId, postUrl, 'embedded'), text: tweetText, createdAt: normalizeDate(text(row, `${prefix}: 日付`)),
     authorName: text(row, `${prefix}: 投稿者名`), username: handle(text(row, `${prefix}: 投稿者ユーザー名`)),
     postUrl, type: resolvedPostType(text(row, `${prefix}: 種類`), tweetText),
     replyCount: number(text(row, `${prefix}: 返信数`)), repostCount: number(text(row, `${prefix}: リポスト数`)),
     likeCount: number(text(row, `${prefix}: いいね数`)), viewCount: number(text(row, `${prefix}: 表示回数`)),
-    quoteCount: number(text(row, `${prefix}: 引用数`)), media: media.length ? media : undefined
+    quoteCount: number(text(row, `${prefix}: 引用数`)), sourceBookmarkCount: number(text(row, `${prefix}: ブックマーク数`)),
+    media: media.length ? media : undefined, quotedPost
   }
 }
 function fromXPorter(row: Row): Post {
@@ -414,7 +528,7 @@ function fromXPorter(row: Row): Post {
   const localizedUsername = xporterField(row, 'username')
   const legacyJapaneseColumns = ['ID', '本文', '投稿URL', '種類', '投稿者ユーザー名'].every(key => key in row)
   if ((localizedText || localizedUrl || localizedUsername) && !legacyJapaneseColumns) {
-    const media = mediaFrom(xporterField(row, 'mediaUrl'), xporterField(row, 'mediaType'))
+    const media = mediaFrom(xporterField(row, 'mediaUrl'), xporterField(row, 'mediaType'), xporterField(row, 'mediaAltText'))
     const authorAvatarUrl = avatarKeys.map(key => text(row, key)).find(Boolean)
     return {
       id: resolvedPostId(xporterField(row, 'id'), localizedUrl),
@@ -467,6 +581,7 @@ function fromXPorter(row: Row): Post {
     replyCount: number(text(row, '返信数')), repostCount: number(text(row, 'リポスト数')),
     likeCount: number(text(row, 'いいね数')), viewCount: number(text(row, '表示回数')),
     quoteCount: number(text(row, '引用数')), sourceBookmarkCount: number(text(row, 'ブックマーク数')),
+    conversationId: text(row, '会話 ID'),
     quotedPost, repliedPost, replyToPostId, replyToUsername, raw: row
   }
 }
@@ -628,6 +743,19 @@ export async function importText(content: string | ArrayBuffer, filename: string
   }
   const textContent = typeof content === 'string' ? content : new TextDecoder().decode(content)
   const trimmed = textContent.trim()
+  if (lowerFilename.endsWith('.jsonl')) {
+    try {
+      const tweets = trimmed.split(/\r?\n/).filter(Boolean).map((line, index) => {
+        const parsed: unknown = JSON.parse(line)
+        if (!isObject(parsed)) throw new Error(`${index + 1}行目が投稿オブジェクトではありません。`)
+        return parsed
+      })
+      return buildTwscrapeCollection(tweets, filename)
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new Error('JSONLの形式が正しくありません。twscrapeのJSONLファイルを選択してください。')
+      throw error
+    }
+  }
   if (lowerFilename.endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
       const parsed = JSON.parse(trimmed) as unknown
