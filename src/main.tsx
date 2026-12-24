@@ -5,7 +5,7 @@ import '@fontsource-variable/inter/standard.css'
 import '@fontsource-variable/noto-sans-jp/wght.css'
 import Papa from 'papaparse'
 import { parse as parseTwemoji } from '@twemoji/parser'
-import { IconCalendarTime, IconCameraPlus, IconHeart, IconLetterCase, IconLock, IconMapPin, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
+import { IconCalendarTime, IconCameraPlus, IconHeart, IconLetterCase, IconLockFilled, IconMapPin, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
 import { Bookmark, ChevronDown, ChevronLeft, ChevronUp, Copy as CopyIcon, Ellipsis, ExternalLink, FileText, FileUp, Image, Languages, Menu, Play, Search, Sun, X } from 'lucide-react'
 import { createId } from './id'
 import { importFile, importText } from './importers'
@@ -3057,7 +3057,7 @@ function AudiencePage({ collection, copy, locale }: { collection: Collection; co
   return <section className="screen audience-screen">{users.length ? <div className="audience-list">{users.map((user, index) => {
     const handleName = user.username.replace(/^@/, '')
     const profileUrl = user.profileUrl || (handleName ? `https://x.com/${encodeURIComponent(handleName)}` : '')
-    return <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.protected && <span className="audience-protected" aria-label="Protected"><IconLock size={14} stroke={2} aria-hidden="true" /></span>}{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}</div>{profileUrl ? <a className="audience-handle" href={profileUrl} target="_blank" rel="noreferrer">@{handleName}</a> : <span className="audience-handle">@{handleName}</span>}{user.bio && <p>{renderProfileMentions(user.bio, `audience-${user.id || user.username}`)}</p>}</div></article>
+    return <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.protected && <span className="audience-protected" aria-label="Protected"><IconLockFilled size={14} aria-hidden="true" /></span>}{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}</div>{profileUrl ? <a className="audience-handle" href={profileUrl} target="_blank" rel="noreferrer">@{handleName}</a> : <span className="audience-handle">@{handleName}</span>}{user.bio && <p>{renderProfileMentions(user.bio, `audience-${user.id || user.username}`)}</p>}</div></article>
   })}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
 }
 

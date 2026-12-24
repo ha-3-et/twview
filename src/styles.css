@@ -465,9 +465,6 @@ button:disabled:hover {
   font: inherit;
   cursor: pointer;
 }
-.follow-link:hover {
-  text-decoration: underline;
-}
 @media (max-width: 520px) {
   .profile {
     --profile-cover-height: 128px;
