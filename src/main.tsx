@@ -7985,6 +7985,29 @@ function TwtoruFetchView({
     return true;
   };
   const [importedResultKey, setImportedResultKey] = useState("");
+  type TwtoruScheduleEntry = {
+    id: string;
+    enabled: boolean;
+    mode: string;
+    value: string;
+    output: string;
+    relation?: string;
+    limit?: number;
+    schedule_type?: "interval" | "daily";
+    interval_minutes: number;
+    run_time?: string;
+    interval_days?: number;
+    last_run_at?: string;
+    next_run_at?: string;
+  };
+  const [schedules, setSchedules] = useState<TwtoruScheduleEntry[]>([]);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [scheduleType, setScheduleType] = useState<"interval" | "daily">("interval");
+  const [scheduleIntervalValue, setScheduleIntervalValue] = useState("1");
+  const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<"minutes" | "hours">("hours");
+  const [scheduleRunTime, setScheduleRunTime] = useState("09:00");
+  const [scheduleIntervalDays, setScheduleIntervalDays] = useState("1");
+  const [backgroundEnabled, setBackgroundEnabled] = useState(false);
   const lastAutoImportedRef = useRef("");
   const pendingMetaRef = useRef<{
     mode: FetchMode;
@@ -8153,6 +8176,113 @@ function TwtoruFetchView({
     }
   }, [fetchJson]);
 
+  const loadSchedules = useCallback(async () => {
+    try {
+      const list = await fetchJson<TwtoruScheduleEntry[]>("/api/schedules");
+      setSchedules(Array.isArray(list) ? list : []);
+    } catch {
+      /* ignore */
+    }
+  }, [fetchJson]);
+
+  const loadTwtoruSettings = useCallback(async () => {
+    try {
+      const data = await fetchJson<{ background_enabled?: boolean }>(
+        "/api/settings",
+      );
+      setBackgroundEnabled(Boolean(data?.background_enabled));
+    } catch {
+      /* ignore */
+    }
+  }, [fetchJson]);
+
+  const toggleBackgroundEnabled = async (next: boolean) => {
+    setBackgroundEnabled(next);
+    try {
+      await fetchJson("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ background_enabled: next }),
+      });
+      onToast(
+        next
+          ? isJa
+            ? "バックグラウンド実行を有効にしました"
+            : "Background mode enabled"
+          : isJa
+            ? "バックグラウンド実行を無効にしました"
+            : "Background mode disabled",
+      );
+    } catch (err) {
+      setBackgroundEnabled(!next);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const addScheduleFromForm = async () => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setError(
+        isJa
+          ? "ユーザー名または検索語を入力してください"
+          : "Enter a username or search query",
+      );
+      return;
+    }
+    setError("");
+    try {
+      const rawInterval = Math.max(1, Number(scheduleIntervalValue) || 1);
+      const intervalMinutes =
+        scheduleIntervalUnit === "hours"
+          ? rawInterval * 60
+          : Math.max(5, rawInterval);
+      await fetchJson("/api/schedules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          value: trimmed,
+          output: defaultOutputPath(mode, trimmed, relation),
+          relation,
+          limit: Number(limit) > 0 ? Math.floor(Number(limit)) : 1000,
+          schedule_type: scheduleType,
+          interval_minutes: intervalMinutes,
+          run_time: scheduleRunTime || "09:00",
+          interval_days: Math.max(1, Number(scheduleIntervalDays) || 1),
+        }),
+      });
+      await loadSchedules();
+      setSchedulesOpen(true);
+      onToast(isJa ? "定期実行を登録しました" : "Schedule added");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const toggleSchedule = async (item: TwtoruScheduleEntry) => {
+    try {
+      await fetchJson(`/api/schedules/${encodeURIComponent(item.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !item.enabled }),
+      });
+      await loadSchedules();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const deleteSchedule = async (id: string) => {
+    try {
+      await fetchJson(`/api/schedules/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      await loadSchedules();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const deleteHistoryItem = async (id?: string) => {
     if (!id) return;
     try {
@@ -8185,6 +8315,8 @@ function TwtoruFetchView({
       setConnected("online");
       void loadAccounts();
       void loadHistory();
+      void loadSchedules();
+      void loadTwtoruSettings();
     } catch {
       setConnected("offline");
     }
@@ -9274,6 +9406,223 @@ function TwtoruFetchView({
                     </button>
                   </div>
                 </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {connected === "online" && (
+        <div className="fetch-card">
+          <button
+            type="button"
+            className="fetch-accounts-toggle"
+            onClick={() => {
+              const next = !schedulesOpen;
+              setSchedulesOpen(next);
+              if (next) void loadSchedules();
+            }}
+          >
+            <strong>
+              {isJa
+                ? `定期実行（${schedules.length}件）`
+                : `Schedules (${schedules.length})`}
+            </strong>
+            <span>{schedulesOpen ? "▲" : "▼"}</span>
+          </button>
+          {schedulesOpen && (
+            <div className="fetch-history-body">
+              <div className="fetch-schedule-add">
+                <select
+                  value={scheduleType}
+                  onChange={(e) =>
+                    setScheduleType(
+                      e.target.value === "daily" ? "daily" : "interval",
+                    )
+                  }
+                  aria-label={isJa ? "スケジュール種別" : "Schedule type"}
+                >
+                  <option value="interval">
+                    {isJa ? "間隔で指定" : "Interval"}
+                  </option>
+                  <option value="daily">
+                    {isJa ? "時刻＋間隔で指定" : "Time + interval"}
+                  </option>
+                </select>
+                {scheduleType === "interval" ? (
+                  <span className="fetch-schedule-group">
+                    <input
+                      type="number"
+                      min="1"
+                      inputMode="numeric"
+                      value={scheduleIntervalValue}
+                      onChange={(e) => setScheduleIntervalValue(e.target.value)}
+                      aria-label={isJa ? "間隔の値" : "Interval value"}
+                    />
+                    <select
+                      value={scheduleIntervalUnit}
+                      onChange={(e) =>
+                        setScheduleIntervalUnit(
+                          e.target.value === "minutes" ? "minutes" : "hours",
+                        )
+                      }
+                      aria-label={isJa ? "間隔の単位" : "Interval unit"}
+                    >
+                      <option value="minutes">
+                        {isJa ? "分ごと" : "min"}
+                      </option>
+                      <option value="hours">
+                        {isJa ? "時間ごと" : "hours"}
+                      </option>
+                    </select>
+                  </span>
+                ) : (
+                  <span className="fetch-schedule-group">
+                    <input
+                      type="time"
+                      value={scheduleRunTime}
+                      onChange={(e) => setScheduleRunTime(e.target.value)}
+                      aria-label={isJa ? "実行時刻" : "Run time"}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      inputMode="numeric"
+                      value={scheduleIntervalDays}
+                      onChange={(e) => setScheduleIntervalDays(e.target.value)}
+                      aria-label={isJa ? "実行間隔（日）" : "Days"}
+                    />
+                    <small>{isJa ? "日ごと" : "days"}</small>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void addScheduleFromForm()}
+                >
+                  {isJa ? "現在の条件を登録" : "Add current"}
+                </button>
+              </div>
+              <label className="fetch-checkbox">
+                <input
+                  type="checkbox"
+                  checked={backgroundEnabled}
+                  onChange={(e) =>
+                    void toggleBackgroundEnabled(e.target.checked)
+                  }
+                />
+                <span>
+                  {isJa
+                    ? "バックグラウンド実行を有効にする（ウィンドウを閉じても裏で継続）"
+                    : "Keep running in background when closed"}
+                </span>
+              </label>
+              {schedules.length === 0 ? (
+                <p className="fetch-hint">
+                  {isJa
+                    ? "定期実行の登録はまだありません。"
+                    : "No schedules yet."}
+                </p>
+              ) : (
+                <div className="fetch-history-list">
+                  {schedules.map((item) => {
+                    const intervalLabel =
+                      item.schedule_type === "daily"
+                        ? isJa
+                          ? `${Number(item.interval_days || 1) === 1 ? "毎日" : `${item.interval_days}日ごと`} ${item.run_time || "09:00"}`
+                          : `Every ${Number(item.interval_days || 1) === 1 ? "day" : `${item.interval_days}d`} at ${item.run_time || "09:00"}`
+                        : item.interval_minutes >= 60 &&
+                            item.interval_minutes % 60 === 0
+                          ? isJa
+                            ? `${item.interval_minutes / 60}時間ごと`
+                            : `Every ${item.interval_minutes / 60}h`
+                          : isJa
+                            ? `${item.interval_minutes}分ごと`
+                            : `Every ${item.interval_minutes}m`;
+                    const modeLabel =
+                      item.mode === "search"
+                        ? isJa
+                          ? "検索"
+                          : "Search"
+                        : item.mode === "follow"
+                          ? item.relation === "followers"
+                            ? isJa
+                              ? "フォロワー"
+                              : "Followers"
+                            : isJa
+                              ? "フォロー"
+                              : "Following"
+                          : isJa
+                            ? "アカウント"
+                            : "Account";
+                    const details = [
+                      intervalLabel,
+                      item.limit
+                        ? isJa
+                          ? `上限: ${item.limit.toLocaleString()} 件`
+                          : `Limit: ${item.limit.toLocaleString()}`
+                        : "",
+                      item.enabled && item.next_run_at
+                        ? isJa
+                          ? `次回: ${item.next_run_at}`
+                          : `Next: ${item.next_run_at}`
+                        : "",
+                      item.last_run_at
+                        ? isJa
+                          ? `前回: ${item.last_run_at}`
+                          : `Last: ${item.last_run_at}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <div className="fetch-history-item" key={item.id}>
+                        <div className="fetch-history-top">
+                          <span className="fetch-history-meta">
+                            <span className="fetch-history-badge">
+                              {modeLabel}
+                            </span>
+                            <small
+                              className={`fetch-history-status ${item.enabled ? "is-ok" : "is-warn"}`}
+                            >
+                              {item.enabled
+                                ? isJa
+                                  ? "有効"
+                                  : "Active"
+                                : isJa
+                                  ? "停止中"
+                                  : "Paused"}
+                            </small>
+                            <b>{item.value}</b>
+                          </span>
+                        </div>
+                        <small className="fetch-history-detail">{details}</small>
+                        <div className="fetch-account-actions">
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => void toggleSchedule(item)}
+                          >
+                            {item.enabled
+                              ? isJa
+                                ? "停止"
+                                : "Pause"
+                              : isJa
+                                ? "再開"
+                                : "Resume"}
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => void deleteSchedule(item.id)}
+                          >
+                            {isJa ? "削除" : "Delete"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}

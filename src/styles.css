@@ -2438,6 +2438,47 @@ button:disabled:hover {
   padding: 6px 14px;
   font-size: 12px;
 }
+.fetch-schedule-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fetch-schedule-add select,
+.fetch-schedule-add input {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #cfd9de;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.fetch-schedule-add input[type="number"] {
+  width: 68px;
+  padding: 6px 8px;
+}
+.fetch-schedule-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fetch-schedule-group small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+:root[data-theme="dark"] .fetch-schedule-add select,
+:root[data-theme="dark"] .fetch-schedule-add input {
+  border-color: #2f3336;
+}
+.fetch-screen .fetch-schedule-add .secondary-button {
+  width: auto;
+  min-height: 0;
+  padding: 7px 14px;
+  font-size: 13px;
+  white-space: nowrap;
+}
 .fetch-intro-card {
   display: grid;
   gap: 20px;
