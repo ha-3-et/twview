@@ -2083,6 +2083,13 @@ button:disabled:hover {
   height: 100%;
   display: block;
 }
+.nav-icon .nav-icon-active,
+.nav-icon.active .nav-icon-default {
+  display: none;
+}
+.nav-icon.active .nav-icon-active {
+  display: block;
+}
 :root[data-theme="dark"] .nav-icon img,
 :root[data-theme="dark"] .collection-type-icon {
   filter: invert(1);

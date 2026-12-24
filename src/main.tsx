@@ -2261,7 +2261,7 @@ function Header({ title, subtitle, profile, copy, searchable, searching, query, 
 }
 
 function NavIcon({ name, active }: { name: NavIconName; active: boolean }) {
-  return <span className={`nav-icon nav-icon-${name}${active ? ' active' : ''}`} aria-hidden="true"><img src={`${buttonIconBase}${name}${active ? '_ac' : ''}.svg`} alt="" /></span>
+  return <span className={`nav-icon nav-icon-${name}${active ? ' active' : ''}`} aria-hidden="true"><img className="nav-icon-default" src={`${buttonIconBase}${name}.svg`} alt="" /><img className="nav-icon-active" src={`${buttonIconBase}${name}_ac.svg`} alt="" /></span>
 }
 
 function CollectionTypeIcon({ type }: { type: CollectionType }) {
