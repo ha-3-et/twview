@@ -232,7 +232,7 @@ const localeOf = (language: AppLanguage) => language === 'ja' ? 'ja-JP' : 'en-US
 const compact = (n: number | undefined, locale: string) => n === undefined ? '' : Math.abs(n) < 10000 ? numberText(n, locale) : new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(n)
 const compactNonZero = (n: number | undefined, locale: string) => n ? compact(n, locale) : ''
 const numberText = (n: number, locale: string) => n.toLocaleString(locale)
-const displayPostText = (text: string) => text.replace(/^'(?=@)/, '')
+const displayPostText = (text: string) => text.replace(/^'(?=[=+\-@])/, '')
 const renderEmojiText = (text: string, keyPrefix: string): ReactNode[] => {
   const emojis = parseTwemoji(text, {
     assetType: 'svg',
@@ -259,7 +259,7 @@ const renderTextMentions = (text: string, keyPrefix: string): ReactNode[] => {
   })
   return nodes
 }
-const renderProfileMentions = (text: string, keyPrefix: string) => text.split(/(@[A-Za-z0-9_]{1,15}|https?:\/\/[^\s]+|www\.[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi).map((part, index) => /^(@[A-Za-z0-9_]{1,15}|https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,})/i.test(part) ? <span className="post-link" key={`${keyPrefix}-link-${index}`}>{part}</span> : part)
+const renderProfileMentions = (text: string, keyPrefix: string) => displayPostText(text).split(/(@[A-Za-z0-9_]{1,15}|https?:\/\/[^\s]+|www\.[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi).map((part, index) => /^(@[A-Za-z0-9_]{1,15}|https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,})/i.test(part) ? <span className="post-link" key={`${keyPrefix}-link-${index}`}>{part}</span> : part)
 const hashtagsNotInText = (text: string, hashtags?: string[]) => {
   const normalizedText = displayPostText(text).replaceAll('＃', '#').toLocaleLowerCase()
   return (hashtags || []).filter(tag => {
