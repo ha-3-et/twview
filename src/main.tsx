@@ -9044,7 +9044,21 @@ function TwtoruFetchView({
             disabled={connected !== "online" || state.running || importing}
             onClick={() => void startFetch(false)}
           >
-            {isJa ? "投稿を取得 / 続きから取得" : "Start / Resume fetch"}
+            {mode === "search"
+              ? isJa
+                ? "検索結果を取得"
+                : "Fetch search results"
+              : mode === "follow"
+                ? relation === "following"
+                  ? isJa
+                    ? "フォロー中を取得"
+                    : "Fetch following"
+                  : isJa
+                    ? "フォロワーを取得"
+                    : "Fetch followers"
+                : isJa
+                  ? "投稿を取得 / 続きから取得"
+                  : "Start / Resume fetch"}
           </button>
           {mode === "account" && (
             <button
