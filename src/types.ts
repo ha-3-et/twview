@@ -4,8 +4,8 @@ export type PostType = 'tweet' | 'reply' | 'quote' | 'repost' | 'unknown'
 
 export type Media = { type?: string; url: string; posterUrl?: string; altText?: string }
 export type EmbeddedPost = {
-  id?: string; text: string; createdAt?: string; authorName?: string; username?: string; postUrl?: string; type?: PostType
-  media?: Media[]; replyCount?: number; repostCount?: number; likeCount?: number; viewCount?: number; quoteCount?: number; sourceBookmarkCount?: number; quotedPost?: EmbeddedPost
+  id?: string; text: string; createdAt?: string; authorName?: string; username?: string; authorAvatarUrl?: string; postUrl?: string; type?: PostType
+  media?: Media[]; urls?: string[]; replyCount?: number; repostCount?: number; likeCount?: number; viewCount?: number; quoteCount?: number; sourceBookmarkCount?: number; quotedPost?: EmbeddedPost
 }
 export type Post = {
   id: string; text: string; createdAt: string; authorId?: string; authorName?: string; username?: string
@@ -14,7 +14,7 @@ export type Post = {
   language?: string; type?: PostType; media?: Media[]; hashtags?: string[]; urls?: string[]
   article?: { title?: string; url?: string; body?: string }
   replyCount?: number; repostCount?: number; likeCount?: number; viewCount?: number; quoteCount?: number; sourceBookmarkCount?: number; conversationId?: string
-  client?: string; postUrl?: string; quotedPost?: EmbeddedPost; repliedPost?: EmbeddedPost
+  client?: string; postUrl?: string; quotedPost?: EmbeddedPost; repliedPost?: EmbeddedPost; repostedPost?: EmbeddedPost
   replyToPostId?: string; replyToUsername?: string; raw?: Record<string, string>
 }
 export type Profile = {

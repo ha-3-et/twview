@@ -1882,7 +1882,7 @@ button:disabled:hover {
 }
 .search-empty {
   max-width: 370px;
-  margin: 18px auto 0;
+  margin: 30px auto 0;
   padding: 0 16px;
 }
 .search-empty h2 {

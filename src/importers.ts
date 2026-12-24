@@ -284,6 +284,7 @@ const xApiEmbeddedPost = (tweet: JsonObject | undefined, usersById: Map<string, 
     createdAt: normalizeDate(jsonString(tweet.created_at)),
     authorName: author ? jsonString(author.name) : '',
     username,
+    authorAvatarUrl: author ? jsonString(author.profile_image_url) : undefined,
     postUrl: postId && username ? `https://x.com/${username}/status/${postId}` : '',
     type: xApiPostType(tweet),
     replyCount: jsonNumber(metrics.reply_count),
@@ -292,7 +293,8 @@ const xApiEmbeddedPost = (tweet: JsonObject | undefined, usersById: Map<string, 
     viewCount: jsonNumber(metrics.impression_count),
     quoteCount: jsonNumber(metrics.quote_count),
     sourceBookmarkCount: jsonNumber(metrics.bookmark_count),
-    media: media.length ? media : undefined
+    media: media.length ? media : undefined,
+    urls: xApiUrls(tweet)
   }
 }
 const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsById: Map<string, JsonObject>, mediaByKey: Map<string, JsonObject>): Post => {
@@ -351,6 +353,7 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
     replyToPostId: repliedRef ? jsonString(repliedRef.id) : undefined,
     repliedPost: xApiEmbeddedPost(repliedTweet, usersById, mediaByKey),
     quotedPost: xApiEmbeddedPost(quotedTweet, usersById, mediaByKey),
+    repostedPost: xApiEmbeddedPost(retweetedTweet, usersById, mediaByKey),
     raw
   }
 }
@@ -377,6 +380,7 @@ const twscrapeEmbeddedPost = (tweet: JsonObject | undefined): EmbeddedPost | und
     createdAt: normalizeDate(jsonString(tweet.date)),
     authorName: jsonString(user.displayname),
     username,
+    authorAvatarUrl: jsonString(user.profileImageUrl) || undefined,
     postUrl: jsonString(tweet.url) || (id && username ? `https://x.com/${username}/status/${id}` : ''),
     type: tweet.isQuoteStatus === true ? 'quote' : jsonString(tweet.inReplyToTweetId) ? 'reply' : 'tweet',
     replyCount: jsonNumber(tweet.replyCount),
@@ -386,6 +390,7 @@ const twscrapeEmbeddedPost = (tweet: JsonObject | undefined): EmbeddedPost | und
     quoteCount: jsonNumber(tweet.quoteCount),
     sourceBookmarkCount: jsonNumber(tweet.bookmarkedCount),
     media: media.length ? media : undefined,
+    urls: jsonArray(tweet.links).map(link => jsonString(link.expandedUrl) || jsonString(link.url)).filter(Boolean),
     quotedPost: twscrapeEmbeddedPost(isObject(tweet.quotedTweet) ? tweet.quotedTweet : undefined)
   }
 }
@@ -423,6 +428,7 @@ const twscrapePost = (tweet: JsonObject, tweetsById: Map<string, JsonObject>): P
     replyToUsername: isObject(tweet.inReplyToUser) ? jsonString(tweet.inReplyToUser.username) : undefined,
     repliedPost: twscrapeEmbeddedPost(isObject(tweet.replyParent) ? tweet.replyParent : tweetsById.get(jsonString(tweet.inReplyToTweetId))),
     quotedPost: twscrapeEmbeddedPost(rawQuoted),
+    repostedPost: twscrapeEmbeddedPost(rawRetweeted),
     raw
   }
 }

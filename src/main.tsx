@@ -425,6 +425,8 @@ type RepostDisplay = {
   originalAvatarUrl?: string
   originalText: string
   originalCreatedAt: string
+  media?: Media[]
+  urls?: string[]
   replyCount?: number
   repostCount?: number
   likeCount?: number
@@ -436,21 +438,63 @@ type ParsedRawRetweet = {
   avatarUrl?: string
   text?: string
   createdAt?: string
+  media?: Media[]
+  urls?: string[]
   replyCount?: number
   repostCount?: number
   likeCount?: number
   viewCount?: number
 }
+const parseRawRetweetMedia = (rawMedia: unknown): Media[] | undefined => {
+  if (!rawMedia || typeof rawMedia !== 'object') return undefined
+  const m = rawMedia as Record<string, unknown>
+  const out: Media[] = []
+  for (const [key, type] of [['photos', 'image'], ['videos', 'video'], ['animated', 'gif']] as const) {
+    const arr = m[key]
+    if (!Array.isArray(arr)) continue
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue
+      const obj = item as Record<string, unknown>
+      const url = (typeof obj.url === 'string' && obj.url.trim())
+        || (typeof obj.previewUrl === 'string' && obj.previewUrl.trim())
+        || (typeof obj.preview_url === 'string' && obj.preview_url.trim())
+        || ''
+      if (!url) continue
+      const posterUrl = (typeof obj.thumbnailUrl === 'string' && obj.thumbnailUrl.trim())
+        || (typeof obj.thumbnail_url === 'string' && obj.thumbnail_url.trim())
+        || undefined
+      const altText = (typeof obj.altText === 'string' && obj.altText.trim())
+        || (typeof obj.alt_text === 'string' && obj.alt_text.trim())
+        || undefined
+      out.push({ url, type, ...(posterUrl ? { posterUrl } : {}), ...(altText ? { altText } : {}) })
+    }
+  }
+  return out.length ? out : undefined
+}
+const parseRawRetweetUrls = (rawLinks: unknown): string[] | undefined => {
+  if (!Array.isArray(rawLinks)) return undefined
+  const urls = rawLinks.flatMap(item => {
+    if (typeof item === 'string') return item.trim() ? [item.trim()] : []
+    if (!item || typeof item !== 'object') return []
+    const obj = item as Record<string, unknown>
+    const url = (typeof obj.expandedUrl === 'string' && obj.expandedUrl.trim())
+      || (typeof obj.url === 'string' && obj.url.trim())
+      || ''
+    return url ? [url] : []
+  })
+  return urls.length ? urls : undefined
+}
 const rawRetweetedCache = new WeakMap<Post, ParsedRawRetweet | null>()
 const parseRawRetweetedTweet = (post: Post): ParsedRawRetweet | undefined => {
   if (rawRetweetedCache.has(post)) return rawRetweetedCache.get(post) || undefined
-  const rawValue = post.raw?.retweetedTweet
+  const rawRecord = post.raw as Record<string, unknown> | undefined
+  const rawValue = rawRecord?.retweetedTweet ?? rawRecord?.retweeted_tweet ?? rawRecord?.retweeted_status
   if (!rawValue || rawValue === 'null' || rawValue === 'undefined') {
     rawRetweetedCache.set(post, null)
     return undefined
   }
   try {
-    const parsed = JSON.parse(rawValue) as Record<string, unknown>
+    const parsed = (typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue) as Record<string, unknown>
     if (!parsed || typeof parsed !== 'object') {
       rawRetweetedCache.set(post, null)
       return undefined
@@ -469,6 +513,8 @@ const parseRawRetweetedTweet = (post: Post): ParsedRawRetweet | undefined => {
       avatarUrl: str(user.profileImageUrl) || str(user.profile_image_url) || undefined,
       text: str(parsed.rawContent) || str(parsed.text) || undefined,
       createdAt: str(parsed.date) || str(parsed.created_at) || undefined,
+      media: parseRawRetweetMedia(parsed.media),
+      urls: parseRawRetweetUrls(parsed.links),
       replyCount: num(parsed.replyCount) ?? num(parsed.reply_count) ?? num(metrics.reply_count),
       repostCount: num(parsed.retweetCount) ?? num(parsed.retweet_count) ?? num(metrics.retweet_count),
       likeCount: num(parsed.likeCount) ?? num(parsed.favorite_count) ?? num(parsed.like_count) ?? num(metrics.like_count),
@@ -529,16 +575,19 @@ const resolveRepostDisplay = (
   fallbackUsername?: string
 ): RepostDisplay | undefined => {
   const rtMatch = /^\s*RT\s+@([A-Za-z0-9_]{1,15})\s*:\s*([\s\S]*)$/i.exec(post.text || '')
-  const rawRt = parseRawRetweetedTweet(post)
-  if (post.type !== 'repost' && !rtMatch && !rawRt) return undefined
+  const embeddedRt = post.repostedPost
+  const rawRt = embeddedRt ? undefined : parseRawRetweetedTweet(post)
+  if (post.type !== 'repost' && !rtMatch && !embeddedRt && !rawRt) return undefined
   const reposterName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername) || ''
-  const originalUsername = (rawRt?.username || rtMatch?.[1] || '').replace(/^@/, '')
+  const originalUsername = (embeddedRt?.username || rawRt?.username || rtMatch?.[1] || '').replace(/^@/, '')
   const fallbackUser = findUserInfoByHandle(collection, originalUsername)
-  const originalAuthorName = rawRt?.authorName || fallbackUser.name || originalUsername || copy.unknownAuthor
-  const rawAvatar = rawRt?.avatarUrl || fallbackUser.avatarUrl
+  const originalAuthorName = embeddedRt?.authorName || rawRt?.authorName || fallbackUser.name || originalUsername || copy.unknownAuthor
+  const rawAvatar = embeddedRt?.authorAvatarUrl || rawRt?.avatarUrl || fallbackUser.avatarUrl
   const originalAvatarUrl = rawAvatar && !/default_profile|defaultProfileIcon/i.test(rawAvatar) ? rawAvatar : undefined
-  const originalText = rawRt?.text || (rtMatch ? rtMatch[2] : post.text)
-  const originalCreatedAt = rawRt?.createdAt || post.createdAt
+  const originalText = embeddedRt?.text || rawRt?.text || (rtMatch ? rtMatch[2] : post.text)
+  const originalCreatedAt = embeddedRt?.createdAt || rawRt?.createdAt || post.createdAt
+  const rtMedia = embeddedRt?.media?.length ? embeddedRt.media : rawRt?.media?.length ? rawRt.media : post.media
+  const rtUrls = embeddedRt?.urls?.length ? embeddedRt.urls : rawRt?.urls?.length ? rawRt.urls : post.urls
   return {
     reposterName,
     originalAuthorName,
@@ -546,10 +595,12 @@ const resolveRepostDisplay = (
     originalAvatarUrl,
     originalText,
     originalCreatedAt,
-    replyCount: rawRt?.replyCount ?? post.replyCount,
-    repostCount: rawRt?.repostCount ?? post.repostCount,
-    likeCount: rawRt?.likeCount ?? post.likeCount,
-    viewCount: rawRt?.viewCount ?? post.viewCount
+    media: rtMedia,
+    urls: rtUrls,
+    replyCount: embeddedRt?.replyCount ?? rawRt?.replyCount ?? post.replyCount,
+    repostCount: embeddedRt?.repostCount ?? rawRt?.repostCount ?? post.repostCount,
+    likeCount: embeddedRt?.likeCount ?? rawRt?.likeCount ?? post.likeCount,
+    viewCount: embeddedRt?.viewCount ?? rawRt?.viewCount ?? post.viewCount
   }
 }
 const sortableDateText = (date: string) => {
@@ -2935,7 +2986,8 @@ function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayNa
   const quotedLinkedPost = findQuotedPostInCollection(post.quotedPost, collection, post, fallbackUsername)
   const article = postArticleInfo(post)
   const visibleText = article ? postTextWithoutArticleUrl(post) : baseText
-  const visibleUrls = article ? urlsWithoutArticleUrl(post) : post.urls
+  const visibleUrls = article ? urlsWithoutArticleUrl(post) : (repost?.urls || post.urls)
+  const displayMedia = repost?.media?.length ? repost.media : post.media
   const visibleHashtags = hashtagsNotInText(visibleText, post.hashtags)
   const replyMentionPrefix = replyingTo ? `@${replyingTo.replace(/^@/, '').toLowerCase()}` : ''
   const textHasReplyMention = Boolean(replyMentionPrefix && visibleText.trimStart().toLowerCase().startsWith(replyMentionPrefix))
@@ -2948,7 +3000,7 @@ function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayNa
   const avatarElement = repostProfileUrl
     ? <a className="avatar avatar-link" href={repostProfileUrl} target="_blank" rel="noreferrer" aria-label={`@${repost!.originalUsername.replace(/^@/, '')}`} onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></a>
     : <div className="avatar" onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>
-  const currentPost = <div className="reply-child-row">{avatarElement}<div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(displayCreatedAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(post, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
+  const currentPost = <div className="reply-child-row">{avatarElement}<div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(displayCreatedAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : displayMedia?.length ? <MediaGrid media={displayMedia} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(displayMedia === post.media ? post : { ...post, media: displayMedia }, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
   return <article className={`post ${post.repliedPost ? 'thread-post' : ''} ${repost ? 'repost-post' : ''}`} onClick={() => onDetail(post)}>{repost && <RepostNotice name={repost.reposterName} locale={locale} />}{post.repliedPost && <ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} />}{currentPost}</article>
 }
 
@@ -3545,9 +3597,9 @@ function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplay
 <PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} />
     </div>
     {replyingTo && <ReplyToNotice username={replyingTo} locale={locale} />}
-    <p className="detail-post-text">{renderPostText(displayText, post.urls)}</p>
+    <p className="detail-post-text">{renderPostText(displayText, repost?.urls || post.urls)}</p>
 {visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}
-    {post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={url} onMediaOpen={index => onMediaOpen(post, index)} /> : null}
+    {(repost?.media?.length ? repost.media : post.media)?.length ? <MediaGrid media={(repost?.media?.length ? repost.media : post.media)!} copy={copy} postUrl={url} onMediaOpen={index => onMediaOpen(repost?.media?.length && repost.media !== post.media ? { ...post, media: repost.media } : post, index)} /> : null}
     {post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}
     <DetailMeta createdAt={displayCreatedAt} viewCount={repost ? repost.viewCount : post.viewCount} locale={locale} />
     <div className="detail-actions">
