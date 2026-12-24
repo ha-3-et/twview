@@ -2345,6 +2345,7 @@ button:disabled:hover {
 .fetch-account-actions {
   display: flex;
   gap: 6px;
+  margin-top: 2px;
 }
 .fetch-screen .fetch-account-actions button {
   width: auto;

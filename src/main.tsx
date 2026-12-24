@@ -19,7 +19,6 @@ import {
   IconArrowsLeftRight,
   IconCalendarTime,
   IconCameraPlus,
-  IconCloudDownload,
   IconDownload,
   IconHeart,
   IconLetterCase,
@@ -82,6 +81,7 @@ type NavIconName =
   | "bookmark"
   | "layout-grid"
   | "file-import"
+  | "cloud-download"
   | "settings"
   | "info-circle";
 type SettingsState = {
@@ -5476,15 +5476,10 @@ function DrawerContentLegacy({
           className={currentView === "fetch" ? "active" : ""}
           onClick={() => onNav("fetch")}
         >
-          <span
-            className={`nav-icon${currentView === "fetch" ? " active" : ""}`}
-            aria-hidden="true"
-          >
-            <IconCloudDownload
-              size={22}
-              stroke={currentView === "fetch" ? 2.2 : 1.7}
-            />
-          </span>{" "}
+          <NavIcon
+            name="cloud-download"
+            active={currentView === "fetch"}
+          />{" "}
           {copy.nav.fetch}
         </button>
       </nav>
@@ -5587,15 +5582,10 @@ function DrawerContent({
           className={currentView === "fetch" ? "active" : ""}
           onClick={() => onNav("fetch")}
         >
-          <span
-            className={`nav-icon${currentView === "fetch" ? " active" : ""}`}
-            aria-hidden="true"
-          >
-            <IconCloudDownload
-              size={22}
-              stroke={currentView === "fetch" ? 2.2 : 1.7}
-            />
-          </span>{" "}
+          <NavIcon
+            name="cloud-download"
+            active={currentView === "fetch"}
+          />{" "}
           {copy.nav.fetch}
         </button>
       </nav>
