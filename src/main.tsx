@@ -3755,13 +3755,29 @@ function App() {
       const importedAvatarTimestamp = importFileTimestamp(
         orderedFiles[importIndex],
       );
+      const sourceFileName = orderedFiles[importIndex].name.trim();
       for (const post of [...imported.posts].sort(
         (a, b) => dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt),
       )) {
         rememberPostAvatars(post, importedAvatarTimestamp);
         const key = postImportMergeKey(post);
         const existing = postsByKey.get(key);
-        if (!existing) postsByKey.set(key, post);
+        const taggedSourceNames = sourceFileName
+          ? [
+              ...new Set([
+                ...(existing?.sourceNames || []),
+                ...(post.sourceNames || []),
+                sourceFileName,
+              ]),
+            ]
+          : existing?.sourceNames || post.sourceNames;
+        if (!existing)
+          postsByKey.set(key, {
+            ...post,
+            ...(taggedSourceNames?.length
+              ? { sourceNames: taggedSourceNames }
+              : {}),
+          });
         else {
           const merged = Object.fromEntries(
             Object.entries(post).filter(
@@ -3771,6 +3787,9 @@ function App() {
           postsByKey.set(key, {
             ...existing,
             ...merged,
+            ...(taggedSourceNames?.length
+              ? { sourceNames: taggedSourceNames }
+              : {}),
             raw: { ...existing.raw, ...post.raw },
           });
         }
@@ -3886,8 +3905,17 @@ function App() {
         ? { ...accountProfile, displayName: chosenTitle }
         : undefined,
       sourceName: [
-        ...(targetCollection?.sourceName ? [targetCollection.sourceName] : []),
-        ...orderedFiles.map((file) => file.name),
+        ...new Set(
+          [
+            ...(targetCollection?.sourceName
+              ? targetCollection.sourceName
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : []),
+            ...orderedFiles.map((file) => file.name.trim()).filter(Boolean),
+          ],
+        ),
       ].join(", "),
       sourceFormat:
         !targetCollection &&
@@ -3919,6 +3947,55 @@ function App() {
       0,
     );
     setToast(copy.toast.importDone(collection.posts.length, warnings, locale));
+  };
+  const removeSourceFromCollection = (
+    target: Collection,
+    sourceFileName: string,
+  ) => {
+    const removedIds = new Set<string>();
+    const nextPosts: Post[] = [];
+    for (const post of target.posts) {
+      if (!post.sourceNames?.includes(sourceFileName)) {
+        nextPosts.push(post);
+        continue;
+      }
+      const remaining = post.sourceNames.filter(
+        (name) => name !== sourceFileName,
+      );
+      if (remaining.length > 0) {
+        nextPosts.push({ ...post, sourceNames: remaining });
+      } else {
+        removedIds.add(post.id);
+      }
+    }
+    const nextSourceNames = [
+      ...new Set(
+        target.sourceName
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s && s !== sourceFileName),
+      ),
+    ];
+    const updated: Collection = {
+      ...target,
+      posts: nextPosts,
+      sourceName: nextSourceNames.join(", "),
+      sourceText: undefined,
+      originalSourceText: undefined,
+    };
+    setCollections((prev) =>
+      prev.map((item) => (item.id === target.id ? updated : item)),
+    );
+    if (removedIds.size > 0) {
+      setBookmarks((prev) => prev.filter((id) => !removedIds.has(id)));
+      if (detail && removedIds.has(detail.id)) closeDetail();
+    }
+    const isJa = appLanguage === "ja";
+    setToast(
+      isJa
+        ? `「${sourceFileName}」のデータを削除しました（${removedIds.size.toLocaleString()}件削除）`
+        : `Removed data from "${sourceFileName}" (${removedIds.size.toLocaleString()} deleted)`,
+    );
   };
   const twtoruAutoSyncedRef = useRef(false);
   useEffect(() => {
@@ -4288,6 +4365,7 @@ function App() {
             onAddPost={setAddingPostCollection}
             onExportCsv={exportCollectionCsv}
             onSaveSource={saveCollectionSource}
+            onRemoveSource={removeSourceFromCollection}
           />
         )}
       </main>
@@ -10664,6 +10742,7 @@ function InfoView({
   onAddPost,
   onExportCsv,
   onSaveSource,
+  onRemoveSource,
 }: {
   collections: Collection[];
   collection: Collection;
@@ -10677,7 +10756,33 @@ function InfoView({
     sourceText: string,
     reset?: boolean,
   ) => Promise<void>;
+  onRemoveSource: (collection: Collection, sourceName: string) => void;
 }) {
+  const isJa = locale.toLowerCase().startsWith("ja");
+  const [confirmRemoveSource, setConfirmRemoveSource] = useState<string | null>(
+    null,
+  );
+  const loadedSources = useMemo(() => {
+    const names = [
+      ...new Set(
+        collection.sourceName
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ];
+    return names.map((name) => {
+      let linked = 0;
+      let exclusive = 0;
+      for (const post of collection.posts) {
+        if (post.sourceNames?.includes(name)) {
+          linked += 1;
+          if (post.sourceNames.length === 1) exclusive += 1;
+        }
+      }
+      return { name, linked, exclusive };
+    });
+  }, [collection.sourceName, collection.posts]);
   const dates = useMemo(
     () =>
       collection.posts
@@ -10784,6 +10889,58 @@ function InfoView({
         value={dateText(collection.importedAt, locale)}
       />
       <InfoRow label={copy.infoLabels.format} value={collection.sourceFormat} />
+      {collection.dataKind !== "audience" && loadedSources.length > 0 && (
+        <section className="info-sources">
+          <h3>{isJa ? "読み込んだファイル" : "Loaded files"}</h3>
+          <div className="info-source-list">
+            {loadedSources.map((src) => (
+              <div className="info-source-row" key={src.name}>
+                <div className="info-source-meta">
+                  <b>{src.name}</b>
+                  <small>
+                    {src.linked > 0
+                      ? isJa
+                        ? `紐付き: ${src.linked.toLocaleString()}件（削除対象: ${src.exclusive.toLocaleString()}件）`
+                        : `Linked: ${src.linked.toLocaleString()} (will delete: ${src.exclusive.toLocaleString()})`
+                      : isJa
+                        ? "紐付き情報なし（再取り込み後に件数表示）"
+                        : "No per-post link info"}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="info-source-delete"
+                  disabled={src.linked === 0}
+                  onClick={() => setConfirmRemoveSource(src.name)}
+                >
+                  {isJa ? "削除" : "Remove"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {confirmRemoveSource && (
+        <ConfirmDialog
+          title={
+            isJa
+              ? "このファイルのデータを削除しますか？"
+              : "Remove data from this file?"
+          }
+          body={
+            isJa
+              ? `「${confirmRemoveSource}」にのみ含まれる投稿をこのコレクションから削除します（他ファイルにも含まれる投稿は残ります）。元のファイル自体は削除されません。`
+              : `Posts exclusive to "${confirmRemoveSource}" will be removed from this collection. Posts also present in other files are kept. The file on disk is not deleted.`
+          }
+          confirmLabel={isJa ? "削除" : "Remove"}
+          cancelLabel={isJa ? "キャンセル" : "Cancel"}
+          onConfirm={() => {
+            onRemoveSource(collection, confirmRemoveSource);
+            setConfirmRemoveSource(null);
+          }}
+          onCancel={() => setConfirmRemoveSource(null)}
+        />
+      )}
       <div className="info-actions">
         {collection.dataKind !== "audience" && (
           <button

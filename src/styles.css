@@ -3267,6 +3267,62 @@ a.audience-handle:hover {
 .info-row span {
   font-size: 15px;
 }
+.info-sources {
+  margin-top: 16px;
+}
+.info-sources h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.info-source-list {
+  display: grid;
+  gap: 8px;
+}
+.info-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #eff3f4;
+}
+:root[data-theme="dark"] .info-source-row {
+  border-color: #2f3336;
+}
+.info-source-meta {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.info-source-meta b {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.info-source-meta small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.info-source-delete {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #f4212e;
+  color: #f4212e;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.info-source-delete:hover {
+  background: rgba(244, 33, 46, 0.08);
+}
+.info-source-delete:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .info-actions {
   display: grid;
   gap: 10px;

@@ -15,7 +15,7 @@ export type Post = {
   article?: { title?: string; url?: string; body?: string }
   replyCount?: number; repostCount?: number; likeCount?: number; viewCount?: number; quoteCount?: number; sourceBookmarkCount?: number; conversationId?: string
   client?: string; postUrl?: string; quotedPost?: EmbeddedPost; repliedPost?: EmbeddedPost; repostedPost?: EmbeddedPost
-  replyToPostId?: string; replyToUsername?: string; raw?: Record<string, string>
+  replyToPostId?: string; replyToUsername?: string; sourceNames?: string[]; raw?: Record<string, string>
 }
 export type Profile = {
   displayName?: string; username?: string; avatarUrl?: string; avatarUrlCapturedAt?: number
