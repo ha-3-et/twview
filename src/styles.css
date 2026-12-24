@@ -2164,7 +2164,7 @@ button:disabled:hover {
   flex: 0 0 auto;
 }
 .audience-handle {
-  color: #536471;
+  color: #536471 !important;
 }
 .audience-handle,
 .audience-user-meta {
