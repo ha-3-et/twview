@@ -2168,7 +2168,14 @@ function App() {
     : title
   const timelineSubtitle = timelineHeader
     ? activeAudienceType && active.audiences?.[activeAudienceType]
-      ? `${copy.postCount(active.posts.length, locale)} · ${numberText(active.audiences[activeAudienceType]!.length, locale)} ${copy.import.audienceUsers}`
+      ? `${copy.postCount(active.posts.length, locale)} · ${numberText(
+        activeAudienceType === 'following'
+          ? (active.accountProfile?.followingCount ?? active.audiences[activeAudienceType]!.length)
+          : activeAudienceType === 'followers'
+            ? (active.accountProfile?.followersCount ?? active.audiences[activeAudienceType]!.length)
+            : active.audiences[activeAudienceType]!.length,
+        locale
+      )} ${copy.import.audienceUsers}`
       : collectionCountLabel(active, copy, locale)
     : undefined
   const hasSearchableData = totalPostCount > 0
