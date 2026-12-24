@@ -8769,7 +8769,7 @@ function TwtoruFetchView({
       setShowIntro(false);
     };
     const twtoruIconPath = `${publicBase}assets/logo/twtoru_icon.png`;
-    const twviewIconPath = `${publicBase}assets/logo/favicon/icon-192x192.png`;
+    const twviewIconPath = `${publicBase}assets/logo/twview_logo_192.png`;
     return (
       <section className="screen fetch-screen">
         <div className="fetch-card fetch-intro-card">
