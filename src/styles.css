@@ -2166,6 +2166,9 @@ button:disabled:hover {
   color: var(--text);
   flex: 0 0 auto;
 }
+.audience-handle {
+  color: #536471;
+}
 .audience-handle,
 .audience-user-meta {
   display: block;
@@ -2175,7 +2178,6 @@ button:disabled:hover {
 a.audience-handle {
   width: fit-content;
   text-decoration: none;
-  color: #536471;
 }
 a.audience-handle:hover {
   text-decoration: underline;
