@@ -3920,6 +3920,90 @@ function App() {
     );
     setToast(copy.toast.importDone(collection.posts.length, warnings, locale));
   };
+  const twtoruAutoSyncedRef = useRef(false);
+  useEffect(() => {
+    if (
+      twtoruAutoSyncedRef.current ||
+      !collectionsStorageReady ||
+      !collections.length
+    ) {
+      return;
+    }
+    twtoruAutoSyncedRef.current = true;
+    const apiBase = "http://127.0.0.1:8092";
+    const importedOutputsKey = "x-archive-twtoru-imported";
+    const normalizeKey = (p: string) =>
+      p.trim().replaceAll("\\", "/").toLowerCase();
+    void (async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/history`);
+        if (!res.ok) return;
+        const history = (await res.json()) as Array<{
+          status?: string;
+          mode?: string;
+          relation?: string;
+          query?: string;
+          output?: string;
+          count?: number;
+          target_collection_id?: string;
+        }>;
+        if (!Array.isArray(history) || !history.length) return;
+        const imported = load<Record<string, number>>(importedOutputsKey, {});
+        for (const item of history) {
+          if (item.status !== "done" || !item.output || !item.target_collection_id)
+            continue;
+          const target = collections.find(
+            (c) => c.id === item.target_collection_id,
+          );
+          if (!target) continue;
+          const key = normalizeKey(item.output);
+          if (key in imported) {
+            const saved = imported[key];
+            if (typeof item.count === "number" && saved >= 0 && saved === item.count)
+              continue;
+            if (typeof item.count !== "number") continue;
+          }
+          const fileRes = await fetch(
+            `${apiBase}/api/output-file?path=${encodeURIComponent(item.output)}`,
+          );
+          if (!fileRes.ok) continue;
+          const blob = await fileRes.blob();
+          const fileName = item.output.split(/[/\\]/).pop() || "twtoru.jsonl";
+          const file = new File([blob], fileName, {
+            type: "application/x-ndjson",
+          });
+          if (item.mode === "follow") {
+            const owner =
+              (item.query || "").trim().replace(/^@/, "") ||
+              target.accountProfile?.username?.trim().replace(/^@/, "") ||
+              "";
+            await beginImport(
+              [file],
+              "account",
+              owner ? `@${owner}` : undefined,
+              target.id,
+              item.relation === "followers" ? "followers" : "following",
+              owner,
+            );
+          } else if (item.mode === "search") {
+            await beginImport(
+              [file],
+              target.type,
+              (item.query || "").trim() || undefined,
+              target.id,
+            );
+          } else {
+            await beginImport([file], target.type, undefined, target.id);
+          }
+          imported[key] =
+            typeof item.count === "number" ? item.count : (imported[key] ?? -1);
+          saveJson(importedOutputsKey, imported);
+        }
+      } catch {
+        // twtoru not running — ignore silently
+      }
+    })();
+  }, [collectionsStorageReady, collections]);
   const nav = (target: View) => {
     closeDetail();
     setMediaViewer(null);
@@ -7952,6 +8036,7 @@ function TwtoruFetchView({
     start?: string;
     end?: string;
     message?: string;
+    target_collection_id?: string;
   };
   const [history, setHistory] = useState<TwtoruHistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -7993,6 +8078,7 @@ function TwtoruFetchView({
     output: string;
     relation?: string;
     limit?: number;
+    target_collection_id?: string;
     schedule_type?: "interval" | "daily";
     interval_minutes: number;
     run_time?: string;
@@ -8082,6 +8168,7 @@ function TwtoruFetchView({
         value: string;
         relation: RelationType;
         count?: number;
+        targetCollectionId?: string;
       },
     ): Promise<boolean> => {
       if (!outputPath) return false;
@@ -8109,8 +8196,10 @@ function TwtoruFetchView({
           type: "application/x-ndjson",
         });
         const resolved = meta ?? inferMetaFromOutputPath(outputPath);
-        const chosenTarget = targetCollectionId
-          ? existingCollections.find((c) => c.id === targetCollectionId)
+        const effectiveTargetId =
+          meta?.targetCollectionId || targetCollectionId || "";
+        const chosenTarget = effectiveTargetId
+          ? existingCollections.find((c) => c.id === effectiveTargetId)
           : undefined;
         if (resolved.mode === "follow") {
           const owner =
@@ -8121,7 +8210,7 @@ function TwtoruFetchView({
             [file],
             "account",
             owner ? `@${owner}` : undefined,
-            targetCollectionId || undefined,
+            effectiveTargetId || undefined,
             resolved.relation,
             owner,
           );
@@ -8130,14 +8219,14 @@ function TwtoruFetchView({
             [file],
             chosenTarget?.type || "keyword",
             resolved.value.trim() || undefined,
-            targetCollectionId || undefined,
+            effectiveTargetId || undefined,
           );
         } else {
           await onImport(
             [file],
             chosenTarget?.type || "account",
             undefined,
-            targetCollectionId || undefined,
+            effectiveTargetId || undefined,
           );
         }
         markOutputImported(outputPath, meta?.count);
@@ -8245,6 +8334,7 @@ function TwtoruFetchView({
           output: defaultOutputPath(mode, trimmed, relation),
           relation,
           limit: Number(limit) > 0 ? Math.floor(Number(limit)) : 1000,
+          target_collection_id: targetCollectionId || "",
           schedule_type: scheduleType,
           interval_minutes: intervalMinutes,
           run_time: scheduleRunTime || "09:00",
@@ -8327,6 +8417,41 @@ function TwtoruFetchView({
       void loadHistory();
     }
   }, [connected, state.done, state.running, loadHistory]);
+
+  useEffect(() => {
+    if (connected !== "online" || !autoImport || importing || state.running)
+      return;
+    const pending = history.find(
+      (item) =>
+        item.status === "done" &&
+        item.output &&
+        item.target_collection_id &&
+        existingCollections.some((c) => c.id === item.target_collection_id) &&
+        !isOutputAlreadyImported(item.output, item.count),
+    );
+    if (!pending?.output) return;
+    void importFromOutput(pending.output, {
+      mode:
+        pending.mode === "search"
+          ? "search"
+          : pending.mode === "follow"
+            ? "follow"
+            : "account",
+      value: pending.query || "",
+      relation: pending.relation === "followers" ? "followers" : "following",
+      count: pending.count,
+      targetCollectionId: pending.target_collection_id,
+    });
+  }, [
+    connected,
+    autoImport,
+    importing,
+    state.running,
+    history,
+    existingCollections,
+    importedOutputs,
+    importFromOutput,
+  ]);
 
   useEffect(() => {
     void checkConnection();
@@ -9369,6 +9494,8 @@ function TwtoruFetchView({
                                             ? "followers"
                                             : "following",
                                         count: item.count,
+                                        targetCollectionId:
+                                          item.target_collection_id || undefined,
                                       })
                                     }
                                   >
