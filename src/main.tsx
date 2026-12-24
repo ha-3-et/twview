@@ -7947,6 +7947,24 @@ function TwtoruFetchView({
   const [endDate, setEndDate] = useState("");
   const [autoImport, setAutoImport] = useState(true);
   const [targetCollectionId, setTargetCollectionId] = useState("");
+  useEffect(() => {
+    if (mode === "search") return;
+    const targetHandle = value.trim().replace(/^@/, "").toLowerCase();
+    if (!targetHandle) return;
+    const matched = existingCollections.find((collection) => {
+      if (collection.type !== "account") return false;
+      const profileHandle = (collection.accountProfile?.username || "")
+        .trim()
+        .replace(/^@/, "")
+        .toLowerCase();
+      const queryHandle = (collection.query || "")
+        .trim()
+        .replace(/^@/, "")
+        .toLowerCase();
+      return profileHandle === targetHandle || queryHandle === targetHandle;
+    });
+    setTargetCollectionId(matched ? matched.id : "");
+  }, [mode, value, existingCollections]);
   const usernameHistoryKey = "x-archive-twtoru-username-history";
   const [usernameHistory, setUsernameHistory] = useState<string[]>(() =>
     load<string[]>(usernameHistoryKey, []),
