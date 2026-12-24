@@ -310,10 +310,16 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
   const retweetedAuthor = retweetedTweet ? usersById.get(jsonString(retweetedTweet.author_id)) : undefined
   const raw = Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
   if (retweetedTweet) {
+    const rtMetrics = xApiMetrics(retweetedTweet)
     raw.retweetedTweet = JSON.stringify({
       id: jsonString(retweetedTweet.id),
       rawContent: jsonString(retweetedTweet.text),
       date: normalizeDate(jsonString(retweetedTweet.created_at)),
+      replyCount: jsonNumber(rtMetrics.reply_count),
+      retweetCount: jsonNumber(rtMetrics.retweet_count),
+      likeCount: jsonNumber(rtMetrics.like_count),
+      viewCount: jsonNumber(rtMetrics.impression_count),
+      quoteCount: jsonNumber(rtMetrics.quote_count),
       user: retweetedAuthor ? {
         displayname: jsonString(retweetedAuthor.name),
         username: handle(jsonString(retweetedAuthor.username)),

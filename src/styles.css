@@ -548,6 +548,16 @@ button:disabled:hover {
   background: #1d9bf0;
   inset: auto 25% 0;
 }
+.search-results-screen .tab-area {
+  position: sticky;
+  top: 56px;
+  z-index: 15;
+  background: color-mix(in srgb, #fff 90%, transparent);
+  backdrop-filter: blur(12px);
+}
+:root[data-theme="dark"] .search-results-screen .tab-area {
+  background: color-mix(in srgb, #000 88%, transparent);
+}
 .search-results-screen .tab-row {
   overflow-x: auto;
 }
@@ -750,6 +760,10 @@ button:disabled:hover {
   background: #eff3f4;
   overflow: hidden;
   cursor: default;
+}
+.avatar.avatar-link {
+  display: block;
+  cursor: pointer;
 }
 :root[data-theme="dark"] .avatar {
   background: #202327;

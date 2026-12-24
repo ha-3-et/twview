@@ -18,7 +18,7 @@ type LanguageSetting = 'auto' | 'ja' | 'en'
 type FontSetting = 'noto' | 'system'
 type AppLanguage = Exclude<LanguageSetting, 'auto'>
 type SortMode = 'newest' | 'oldest' | 'popular'
-type TimelineTab = 'posts' | 'replies' | 'reposts' | 'media'
+type TimelineTab = 'posts' | 'replies' | 'reposts' | 'media' | 'oldest'
 type NavIconName = 'home' | 'bookmark' | 'layout-grid' | 'file-import' | 'settings' | 'info-circle'
 type SettingsState = { theme?: Theme; language?: LanguageSetting; font?: FontSetting | 'twitter' | 'inter' }
 type AdvancedSearchFilters = { minReplies: string; minLikes: string; minReposts: string; since: string; until: string; includeReposts: boolean }
@@ -425,9 +425,24 @@ type RepostDisplay = {
   originalAvatarUrl?: string
   originalText: string
   originalCreatedAt: string
+  replyCount?: number
+  repostCount?: number
+  likeCount?: number
+  viewCount?: number
 }
-const rawRetweetedCache = new WeakMap<Post, { authorName?: string; username?: string; avatarUrl?: string; text?: string; createdAt?: string } | null>()
-const parseRawRetweetedTweet = (post: Post): { authorName?: string; username?: string; avatarUrl?: string; text?: string; createdAt?: string } | undefined => {
+type ParsedRawRetweet = {
+  authorName?: string
+  username?: string
+  avatarUrl?: string
+  text?: string
+  createdAt?: string
+  replyCount?: number
+  repostCount?: number
+  likeCount?: number
+  viewCount?: number
+}
+const rawRetweetedCache = new WeakMap<Post, ParsedRawRetweet | null>()
+const parseRawRetweetedTweet = (post: Post): ParsedRawRetweet | undefined => {
   if (rawRetweetedCache.has(post)) return rawRetweetedCache.get(post) || undefined
   const rawValue = post.raw?.retweetedTweet
   if (!rawValue || rawValue === 'null' || rawValue === 'undefined') {
@@ -441,13 +456,23 @@ const parseRawRetweetedTweet = (post: Post): { authorName?: string; username?: s
       return undefined
     }
     const user = (parsed.user && typeof parsed.user === 'object' ? parsed.user : {}) as Record<string, unknown>
+    const metrics = (parsed.public_metrics && typeof parsed.public_metrics === 'object' ? parsed.public_metrics : {}) as Record<string, unknown>
     const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-    const result = {
+    const num = (v: unknown) => {
+      if (typeof v === 'number' && Number.isFinite(v)) return v
+      if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v))) return Number(v)
+      return undefined
+    }
+    const result: ParsedRawRetweet = {
       authorName: str(user.displayname) || str(user.name) || undefined,
       username: str(user.username).replace(/^@/, '') || undefined,
       avatarUrl: str(user.profileImageUrl) || str(user.profile_image_url) || undefined,
       text: str(parsed.rawContent) || str(parsed.text) || undefined,
-      createdAt: str(parsed.date) || str(parsed.created_at) || undefined
+      createdAt: str(parsed.date) || str(parsed.created_at) || undefined,
+      replyCount: num(parsed.replyCount) ?? num(parsed.reply_count) ?? num(metrics.reply_count),
+      repostCount: num(parsed.retweetCount) ?? num(parsed.retweet_count) ?? num(metrics.retweet_count),
+      likeCount: num(parsed.likeCount) ?? num(parsed.favorite_count) ?? num(parsed.like_count) ?? num(metrics.like_count),
+      viewCount: num(parsed.viewCount) ?? num(parsed.impression_count) ?? num(metrics.impression_count)
     }
     rawRetweetedCache.set(post, result)
     return result
@@ -520,7 +545,11 @@ const resolveRepostDisplay = (
     originalUsername,
     originalAvatarUrl,
     originalText,
-    originalCreatedAt
+    originalCreatedAt,
+    replyCount: rawRt?.replyCount ?? post.replyCount,
+    repostCount: rawRt?.repostCount ?? post.repostCount,
+    likeCount: rawRt?.likeCount ?? post.likeCount,
+    viewCount: rawRt?.viewCount ?? post.viewCount
   }
 }
 const sortableDateText = (date: string) => {
@@ -1112,7 +1141,7 @@ const messages = {
     brandCounts: (posts: number, collections: number, locale: string) => `${numberText(posts, locale)} 件のツイート\n${numberText(collections, locale)} 件のコレクション`,
     labels: { account: 'アカウント', keyword: 'キーワード', hashtag: 'ハッシュタグ' } satisfies Record<CollectionType, string>,
     tabs: { posts: 'ツイート', replies: '返信', reposts: 'リツイート', media: 'メディア', latest: '最新', popular: '人気', sort: '並べ替え', newest: '新しい順', oldest: '古い順' },
-    searchTabs: { top: '話題のツイート', latest: '最新', media: 'メディア' },
+    searchTabs: { top: '話題のツイート', latest: '最新', oldest: '最古', media: 'メディア' },
     searchEmpty: { title: (query: string) => query ? `「${query}」の検索結果はありません` : '検索結果はありません', body: '別のキーワードを検索するか、検索条件を確認してください。' },
     advancedSearch: {
       title: '高度な検索',
@@ -1318,7 +1347,7 @@ const messages = {
     brandCounts: (posts: number, collections: number, locale: string) => `${numberText(posts, locale)} Posts\n${numberText(collections, locale)} Collections`,
     labels: { account: 'Account', keyword: 'Keyword', hashtag: 'Hashtag' } satisfies Record<CollectionType, string>,
     tabs: { posts: 'Posts', replies: 'Replies', reposts: 'Retweets', media: 'Media', latest: 'Latest', popular: 'Popular', sort: 'Sort', newest: 'Newest', oldest: 'Oldest' },
-    searchTabs: { top: 'Top', latest: 'Latest', media: 'Media' },
+    searchTabs: { top: 'Top', latest: 'Latest', oldest: 'Oldest', media: 'Media' },
     searchEmpty: { title: (query: string) => query ? `No results for "${query}"` : 'No results', body: 'Try searching for another keyword or checking your search terms.' },
     advancedSearch: {
       title: 'Advanced search',
@@ -2475,7 +2504,7 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
 
     const useTrending = searchMode && contentTab === 'posts'
     const usePopular = !searchMode && contentSortMode === 'popular'
-    const oldest = !searchMode && contentSortMode === 'oldest'
+    const oldest = searchMode ? contentTab === 'oldest' : contentSortMode === 'oldest'
     const keyed = source.map(post => ({
       post,
       ts: dateTimestamp(post.createdAt),
@@ -2503,7 +2532,7 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const activeTabLabel = tabs.find(([key]) => key === tab)?.[1] || copy.tabs.posts
   const activeTabIndex = Math.max(0, tabs.findIndex(([key]) => key === tab))
   const sortMenuPosition = { left: `clamp(82px, ${((activeTabIndex + 0.5) / tabs.length) * 100}%, calc(100% - 82px))` }
-  const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['media', copy.searchTabs.media]]
+  const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['oldest', copy.searchTabs.oldest], ['media', copy.searchTabs.media]]
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
   const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
   const viewKey = `${collection.id}|${contentTab}|${contentSortMode}|${searchKey}`
@@ -2911,7 +2940,15 @@ function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayNa
   const replyMentionPrefix = replyingTo ? `@${replyingTo.replace(/^@/, '').toLowerCase()}` : ''
   const textHasReplyMention = Boolean(replyMentionPrefix && visibleText.trimStart().toLowerCase().startsWith(replyMentionPrefix))
   const showReplyNotice = Boolean(replyingTo && !textHasReplyMention)
-  const currentPost = <div className="reply-child-row"><div className="avatar" onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div><div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(displayCreatedAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(post, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(post.replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(post.repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(post.likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(post.viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
+  const replyCount = repost ? repost.replyCount : post.replyCount
+  const repostCount = repost ? repost.repostCount : post.repostCount
+  const likeCount = repost ? repost.likeCount : post.likeCount
+  const viewCount = repost ? repost.viewCount : post.viewCount
+  const repostProfileUrl = repost?.originalUsername ? `https://x.com/${encodeURIComponent(repost.originalUsername.replace(/^@/, ''))}` : ''
+  const avatarElement = repostProfileUrl
+    ? <a className="avatar avatar-link" href={repostProfileUrl} target="_blank" rel="noreferrer" aria-label={`@${repost!.originalUsername.replace(/^@/, '')}`} onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></a>
+    : <div className="avatar" onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>
+  const currentPost = <div className="reply-child-row">{avatarElement}<div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(displayCreatedAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(post, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
   return <article className={`post ${post.repliedPost ? 'thread-post' : ''} ${repost ? 'repost-post' : ''}`} onClick={() => onDetail(post)}>{repost && <RepostNotice name={repost.reposterName} locale={locale} />}{post.repliedPost && <ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} />}{currentPost}</article>
 }
 
@@ -3501,7 +3538,9 @@ function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplay
     {repost && <RepostNotice name={repost.reposterName} locale={locale} />}
     {post.repliedPost && <div className="detail-reply-parent"><ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} /></div>}
     <div className="detail-post-author">
-      <div className="avatar"><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>
+      {repost?.originalUsername
+        ? <a className="avatar avatar-link" href={`https://x.com/${encodeURIComponent(repost.originalUsername.replace(/^@/, ''))}`} target="_blank" rel="noreferrer" aria-label={`@${repost.originalUsername.replace(/^@/, '')}`}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></a>
+        : <div className="avatar"><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>}
       <div className="detail-author-text"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}</div>
 <PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} />
     </div>
@@ -3510,11 +3549,11 @@ function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplay
 {visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}
     {post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={url} onMediaOpen={index => onMediaOpen(post, index)} /> : null}
     {post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}
-    <DetailMeta createdAt={displayCreatedAt} viewCount={post.viewCount} locale={locale} />
+    <DetailMeta createdAt={displayCreatedAt} viewCount={repost ? repost.viewCount : post.viewCount} locale={locale} />
     <div className="detail-actions">
-      <span><PostActionIcon name="reply" /> {count(post.replyCount)}</span>
-      <span><PostActionIcon name="retweet" /> {count(post.repostCount)}</span>
-      <span><PostActionIcon name="like" /> {count(post.likeCount)}</span>
+      <span><PostActionIcon name="reply" /> {count(repost ? repost.replyCount : post.replyCount)}</span>
+      <span><PostActionIcon name="retweet" /> {count(repost ? repost.repostCount : post.repostCount)}</span>
+      <span><PostActionIcon name="like" /> {count(repost ? repost.likeCount : post.likeCount)}</span>
       <button onClick={() => onBookmark(post)} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button>
       {url && <PostShareMenu url={url} copy={copy} onCopy={onCopy} />}
     </div>
