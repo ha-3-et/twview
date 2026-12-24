@@ -5,7 +5,7 @@ import '@fontsource-variable/inter/standard.css'
 import '@fontsource-variable/noto-sans-jp/wght.css'
 import Papa from 'papaparse'
 import { parse as parseTwemoji } from '@twemoji/parser'
-import { IconCalendarTime, IconCameraPlus, IconHeart, IconLetterCase, IconMapPin, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
+import { IconCalendarTime, IconCameraPlus, IconHeart, IconLetterCase, IconLock, IconMapPin, IconSortAscending, IconSortDescending } from '@tabler/icons-react'
 import { Bookmark, ChevronDown, ChevronLeft, ChevronUp, Copy as CopyIcon, Ellipsis, ExternalLink, FileText, FileUp, Image, Languages, Menu, Play, Search, Sun, X } from 'lucide-react'
 import { createId } from './id'
 import { importFile, importText } from './importers'
@@ -3054,7 +3054,11 @@ function AudiencePageLegacy({ collection, copy, locale }: { collection: Collecti
 
 function AudiencePage({ collection, copy, locale }: { collection: Collection; copy: Copy; locale: string }) {
   const users = collection.people || []
-  return <section className="screen audience-screen">{users.length ? <div className="audience-list">{users.map((user, index) => <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}</div><span className="audience-handle">@{user.username.replace(/^@/, '')}</span>{user.bio && <p>{renderProfileMentions(user.bio, `audience-${user.id || user.username}`)}</p>}</div></article>)}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
+  return <section className="screen audience-screen">{users.length ? <div className="audience-list">{users.map((user, index) => {
+    const handleName = user.username.replace(/^@/, '')
+    const profileUrl = user.profileUrl || (handleName ? `https://x.com/${encodeURIComponent(handleName)}` : '')
+    return <article className="audience-user" key={user.id || user.username || index}><img src={profileIconSrc(user.profileImageUrl)} alt="" loading="lazy" onError={event => useAudienceProfileIcon(event.currentTarget, user)} /><div className="audience-user-info"><div className="audience-user-heading"><b>{user.name || user.username || '—'}</b>{user.protected && <span className="audience-protected" aria-label="Protected"><IconLock size={14} stroke={2} aria-hidden="true" /></span>}{user.verified && <span className="audience-verified" aria-label="Verified">✓</span>}</div>{profileUrl ? <a className="audience-handle" href={profileUrl} target="_blank" rel="noreferrer">@{handleName}</a> : <span className="audience-handle">@{handleName}</span>}{user.bio && <p>{renderProfileMentions(user.bio, `audience-${user.id || user.username}`)}</p>}</div></article>
+  })}</div> : <div className="no-posts">{copy.import.audienceEmpty}</div>}</section>
 }
 
 function ImportViewLegacy({ copy, existingCollections, onImport, onBack, onMenu }: { copy: Copy; existingCollections: Collection[]; onImport: (files: File[], choice?: CollectionType, title?: string, targetCollectionId?: string, audienceType?: AudienceType, audienceOwner?: string) => Promise<void>; onBack?: () => void; onMenu?: () => void }) {

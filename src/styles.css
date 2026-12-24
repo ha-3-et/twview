@@ -2153,18 +2153,32 @@ button:disabled:hover {
 }
 .audience-user-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 .audience-user-heading b {
   color: var(--text);
 }
+.audience-protected {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  flex: 0 0 auto;
+}
 .audience-handle,
 .audience-user-meta {
   display: block;
   color: var(--muted);
   font-size: 13px;
+}
+a.audience-handle {
+  width: fit-content;
+  text-decoration: none;
+  color: #536471;
+}
+a.audience-handle:hover {
+  text-decoration: underline;
 }
 .audience-verified {
   color: #1d9bf0;
