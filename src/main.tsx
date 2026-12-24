@@ -8595,6 +8595,9 @@ function TwtoruFetchView({
         const next = await fetchJson<TwtoruState>("/api/state");
         setState(next);
         const wasCancelled = /中止|cancel/i.test(next.status || "");
+        const noNewPostsLog = next.logs.some((line) =>
+          /新しい投稿はありませんでした|今回は\s*0\s*件|追加:\s*0\s*件/.test(line),
+        );
         if (
           !next.running &&
           next.done &&
@@ -8605,6 +8608,32 @@ function TwtoruFetchView({
           const importKey = `${next.last_output}|${next.logs.length}`;
           if (lastAutoImportedRef.current !== importKey) {
             lastAutoImportedRef.current = importKey;
+            if (noNewPostsLog) {
+              setImportedResultKey(importKey);
+              onToast(
+                isJa
+                  ? "新しく取得したデータがないため自動取り込みをスキップしました"
+                  : "Skipped auto-import (no new items)",
+              );
+              return;
+            }
+            const info = await fetchJson<{
+              exists: boolean;
+              count: number;
+              has_state: boolean;
+              has_recheck_state: boolean;
+            }>(
+              `/api/output-info?path=${encodeURIComponent(next.last_output)}`,
+            ).catch(() => null);
+            if (info?.exists && isOutputAlreadyImported(next.last_output, info.count)) {
+              setImportedResultKey(importKey);
+              onToast(
+                isJa
+                  ? "新しく取得したデータがないため自動取り込みをスキップしました"
+                  : "Skipped auto-import (no new items)",
+              );
+              return;
+            }
             void importFromOutput(
               next.last_output,
               pendingMetaRef.current || undefined,
