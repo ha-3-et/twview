@@ -299,8 +299,24 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
   const metrics = xApiMetrics(tweet)
   const repliedRef = xApiReferenced(tweet, 'replied_to')
   const quotedRef = xApiReferenced(tweet, 'quoted')
+  const retweetedRef = xApiReferenced(tweet, 'retweeted')
   const repliedTweet = repliedRef ? tweetsById.get(jsonString(repliedRef.id)) : undefined
   const quotedTweet = quotedRef ? tweetsById.get(jsonString(quotedRef.id)) : undefined
+  const retweetedTweet = retweetedRef ? tweetsById.get(jsonString(retweetedRef.id)) : undefined
+  const retweetedAuthor = retweetedTweet ? usersById.get(jsonString(retweetedTweet.author_id)) : undefined
+  const raw = Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
+  if (retweetedTweet) {
+    raw.retweetedTweet = JSON.stringify({
+      id: jsonString(retweetedTweet.id),
+      rawContent: jsonString(retweetedTweet.text),
+      date: normalizeDate(jsonString(retweetedTweet.created_at)),
+      user: retweetedAuthor ? {
+        displayname: jsonString(retweetedAuthor.name),
+        username: handle(jsonString(retweetedAuthor.username)),
+        profileImageUrl: jsonString(retweetedAuthor.profile_image_url)
+      } : {}
+    })
+  }
   return {
     id: postId || createId('post'),
     text: jsonString(tweet.text),
@@ -325,7 +341,7 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
     replyToPostId: repliedRef ? jsonString(repliedRef.id) : undefined,
     repliedPost: xApiEmbeddedPost(repliedTweet, usersById, mediaByKey),
     quotedPost: xApiEmbeddedPost(quotedTweet, usersById, mediaByKey),
-    raw: Object.fromEntries(Object.entries(tweet).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
+    raw
   }
 }
 const twscrapeMedia = (tweet: JsonObject): Media[] => {

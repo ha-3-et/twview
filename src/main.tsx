@@ -404,6 +404,77 @@ const replyTargetUsername = (post: Post) => {
   if (explicit) return explicit.replace(/^@/, '')
   return post.type === 'reply' ? /^@([A-Za-z0-9_]{1,15})\b/.exec(displayPostText(post.text))?.[1] || '' : ''
 }
+type RepostDisplay = {
+  reposterName: string
+  originalAuthorName: string
+  originalUsername: string
+  originalAvatarUrl?: string
+  originalText: string
+  originalCreatedAt: string
+}
+const parseRawRetweetedTweet = (post: Post): { authorName?: string; username?: string; avatarUrl?: string; text?: string; createdAt?: string } | undefined => {
+  const rawValue = post.raw?.retweetedTweet
+  if (!rawValue || rawValue === 'null' || rawValue === 'undefined') return undefined
+  try {
+    const parsed = JSON.parse(rawValue) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return undefined
+    const user = (parsed.user && typeof parsed.user === 'object' ? parsed.user : {}) as Record<string, unknown>
+    const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+    return {
+      authorName: str(user.displayname) || str(user.name) || undefined,
+      username: str(user.username).replace(/^@/, '') || undefined,
+      avatarUrl: str(user.profileImageUrl) || str(user.profile_image_url) || undefined,
+      text: str(parsed.rawContent) || str(parsed.text) || undefined,
+      createdAt: str(parsed.date) || str(parsed.created_at) || undefined
+    }
+  } catch {
+    return undefined
+  }
+}
+const findUserInfoByHandle = (collection: Collection | undefined, targetHandle: string): { name?: string; avatarUrl?: string } => {
+  if (!collection || !targetHandle) return {}
+  const matchPost = collection.posts.find(item => item.type !== 'repost' && sameHandle(item.username, targetHandle))
+  const nameFromPost = matchPost && !isUnknownAuthorName(matchPost.authorName) ? matchPost.authorName?.trim() : undefined
+  const avatarFromPost = matchPost?.authorAvatarUrl?.trim() || undefined
+  const audienceLists = [
+    ...(collection.people || []),
+    ...(collection.audiences?.followers || []),
+    ...(collection.audiences?.following || []),
+    ...(collection.audiences?.verified_followers || [])
+  ]
+  const matchUser = audienceLists.find(user => sameHandle(user.username, targetHandle))
+  return {
+    name: nameFromPost || matchUser?.name?.trim() || undefined,
+    avatarUrl: avatarFromPost || matchUser?.profileImageUrl?.trim() || undefined
+  }
+}
+const resolveRepostDisplay = (
+  post: Post,
+  collection: Collection | undefined,
+  copy: { unknownAuthor: string },
+  fallbackDisplayName?: string,
+  fallbackUsername?: string
+): RepostDisplay | undefined => {
+  const rtMatch = /^\s*RT\s+@([A-Za-z0-9_]{1,15})\s*:\s*([\s\S]*)$/i.exec(post.text || '')
+  const rawRt = parseRawRetweetedTweet(post)
+  if (post.type !== 'repost' && !rtMatch && !rawRt) return undefined
+  const reposterName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername) || ''
+  const originalUsername = (rawRt?.username || rtMatch?.[1] || '').replace(/^@/, '')
+  const fallbackUser = findUserInfoByHandle(collection, originalUsername)
+  const originalAuthorName = rawRt?.authorName || fallbackUser.name || originalUsername || copy.unknownAuthor
+  const rawAvatar = rawRt?.avatarUrl || fallbackUser.avatarUrl
+  const originalAvatarUrl = rawAvatar && !/default_profile|defaultProfileIcon/i.test(rawAvatar) ? rawAvatar : undefined
+  const originalText = rawRt?.text || (rtMatch ? rtMatch[2] : post.text)
+  const originalCreatedAt = rawRt?.createdAt || post.createdAt
+  return {
+    reposterName,
+    originalAuthorName,
+    originalUsername,
+    originalAvatarUrl,
+    originalText,
+    originalCreatedAt
+  }
+}
 const sortableDateText = (date: string) => {
   const raw = date.trim()
   if (!raw) return ''
@@ -2174,6 +2245,12 @@ function ReplyToNotice({ username, locale }: { username: string; locale: string 
   return <div className="reply-to-notice">{isJa ? '返信先: ' : 'Replying to '}<span>@{handleName}</span>{isJa ? 'さん' : ''}</div>
 }
 
+function RepostNotice({ name, locale }: { name: string; locale: string }) {
+  if (!name) return null
+  const isJa = locale.toLowerCase().startsWith('ja')
+  return <div className="repost-notice"><span className="repost-notice-icon"><PostActionIcon name="retweet" /></span><span className="repost-notice-text">{isJa ? `${name}さんがリポスト` : `${name} reposted`}</span></div>
+}
+
 function DetailMeta({ createdAt, viewCount, locale }: { createdAt: string; viewCount?: number; locale: string }) {
   const date = detailDateTimeText(createdAt, locale)
   const isJa = locale.toLowerCase().startsWith('ja')
@@ -2629,22 +2706,26 @@ function ExpandablePostText({ text, urls }: { text: string; urls?: string[] }) {
 }
 
 function PostCard({ post, collection, copy, locale, avatarUrl, fallbackDisplayName, fallbackUsername, bookmarked, onBookmark, onDetail, onMediaOpen, onCopy }: { post: Post; collection?: Collection; copy: Copy; locale: string; avatarUrl?: string; fallbackDisplayName?: string; fallbackUsername?: string; bookmarked: boolean; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, index: number) => void; onCopy: (value: string, message: string) => void }) {
-  const username = post.username || fallbackUsername
-  registerPostAvatarFallbacks(post, avatarUrl)
-  const authorName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
-  const replyingTo = replyTargetUsername(post)
+  const repost = resolveRepostDisplay(post, collection, copy, fallbackDisplayName, fallbackUsername)
+  const displayAvatarUrl = repost ? repost.originalAvatarUrl : avatarUrl
+  const username = repost ? repost.originalUsername : (post.username || fallbackUsername)
+  if (!repost) registerPostAvatarFallbacks(post, avatarUrl)
+  const authorName = repost ? repost.originalAuthorName : displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
+  const displayCreatedAt = repost ? repost.originalCreatedAt : post.createdAt
+  const baseText = repost ? repost.originalText : post.text
+  const replyingTo = repost ? '' : replyTargetUsername(post)
   const parentAvatarUrl = relatedPostAvatarUrl(post.repliedPost, post, avatarUrl, fallbackUsername)
   const quoteAvatarUrl = relatedPostAvatarUrl(post.quotedPost, post, avatarUrl, fallbackUsername)
   const quotedLinkedPost = findQuotedPostInCollection(post.quotedPost, collection, post, fallbackUsername)
   const article = postArticleInfo(post)
-  const visibleText = article ? postTextWithoutArticleUrl(post) : post.text
+  const visibleText = article ? postTextWithoutArticleUrl(post) : baseText
   const visibleUrls = article ? urlsWithoutArticleUrl(post) : post.urls
   const visibleHashtags = hashtagsNotInText(visibleText, post.hashtags)
   const replyMentionPrefix = replyingTo ? `@${replyingTo.replace(/^@/, '').toLowerCase()}` : ''
   const textHasReplyMention = Boolean(replyMentionPrefix && visibleText.trimStart().toLowerCase().startsWith(replyMentionPrefix))
   const showReplyNotice = Boolean(replyingTo && !textHasReplyMention)
-  const currentPost = <div className="reply-child-row"><div className="avatar" onClick={e => e.stopPropagation()}><img src={profileIconSrc(avatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div><div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(post.createdAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(post, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(post.replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(post.repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(post.likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(post.viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
-  return <article className={`post ${post.repliedPost ? 'thread-post' : ''}`} onClick={() => onDetail(post)}>{post.repliedPost && <ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} />}{currentPost}</article>
+  const currentPost = <div className="reply-child-row"><div className="avatar" onClick={e => e.stopPropagation()}><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div><div className="post-body"><div className="post-top"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}<span>· {dateText(displayCreatedAt, locale)}</span><PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} /></div>{showReplyNotice && <ReplyToNotice username={replyingTo!} locale={locale} />}{visibleText && <ExpandablePostText text={visibleText} urls={visibleUrls} />}{visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}{article ? <ArticleCard post={post} /> : post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={postCanonicalUrl(post, username || fallbackUsername)} onMediaOpen={index => onMediaOpen(post, index)} /> : null}{post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}<div className="post-actions"><span><PostActionIcon name="reply" /> {compactNonZero(post.replyCount, locale)}</span><span><PostActionIcon name="retweet" /> {compactNonZero(post.repostCount, locale)}</span><span><PostActionIcon name="like" /> {compactNonZero(post.likeCount, locale)}</span><span><PostActionIcon name="impression" /> {compact(post.viewCount, locale)}</span><button onClick={e => { e.stopPropagation(); onBookmark(post) }} className={bookmarked ? 'marked' : ''} aria-label={copy.nav.bookmarks}><PostBookmarkIcon marked={bookmarked} /></button></div></div></div>
+  return <article className={`post ${post.repliedPost ? 'thread-post' : ''} ${repost ? 'repost-post' : ''}`} onClick={() => onDetail(post)}>{repost && <RepostNotice name={repost.reposterName} locale={locale} />}{post.repliedPost && <ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} />}{currentPost}</article>
 }
 
 function CollectionListLegacy({ collections, copy, locale, onSelect, onRename, onDelete, onImport }: { collections: Collection[]; copy: Copy; locale: string; onSelect: (c: Collection) => void; onRename: (c: Collection) => void; onDelete: (c: Collection) => void; onImport: () => void }) { return <section className="screen list-screen">{collections.length ? (['account', 'keyword', 'hashtag'] as CollectionType[]).map(type => { const group = collections.filter(c => c.type === type); return group.length ? <div className="collection-group" key={type}><small>{copy.labels[type].toUpperCase()}</small>{group.map(c => <div key={c.id} className="collection-row"><button className="collection-main" onClick={() => onSelect(c)}><div className="collection-icon"><CollectionAvatarIcon collection={c} /></div><span><b>{collectionDisplayTitle(c)}</b><em>{copy.postCount(c.posts.length, locale)}</em></span><ChevronLeft size={18} className="arrow" /></button><div className="collection-actions"><button className="collection-rename" onClick={() => onRename(c)}>{copy.renameCollection}</button><button className="collection-delete" onClick={() => onDelete(c)}>{copy.settings.delete}</button></div></div>)}</div> : null }) : <EmptyState copy={copy} onImport={onImport} />}</section> }
@@ -3200,29 +3281,34 @@ function ArticleDetailPost({ post, collection, copy, locale, avatarUrl, fallback
   </article>
 }
 function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplayName, fallbackUsername, bookmarked, onBookmark, onDetail, onMediaOpen, onCopy }: { post: Post; collection?: Collection; copy: Copy; locale: string; avatarUrl?: string; fallbackDisplayName?: string; fallbackUsername?: string; bookmarked: boolean; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, index: number) => void; onCopy: (value: string, message: string) => void }) {
-  const username = post.username || fallbackUsername
-  registerPostAvatarFallbacks(post, avatarUrl)
+  const repost = resolveRepostDisplay(post, collection, copy, fallbackDisplayName, fallbackUsername)
+  const displayAvatarUrl = repost ? repost.originalAvatarUrl : avatarUrl
+  const username = repost ? repost.originalUsername : (post.username || fallbackUsername)
+  if (!repost) registerPostAvatarFallbacks(post, avatarUrl)
   const count = (n?: number) => compactNonZero(n, locale)
   const url = postCanonicalUrl(post, fallbackUsername)
-  const authorName = displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
-  const visibleHashtags = hashtagsNotInText(post.text, post.hashtags)
-  const replyingTo = replyTargetUsername(post)
+  const authorName = repost ? repost.originalAuthorName : displayAuthorName(post, copy, fallbackDisplayName, fallbackUsername)
+  const displayText = repost ? repost.originalText : post.text
+  const displayCreatedAt = repost ? repost.originalCreatedAt : post.createdAt
+  const visibleHashtags = hashtagsNotInText(displayText, post.hashtags)
+  const replyingTo = repost ? '' : replyTargetUsername(post)
   const parentAvatarUrl = relatedPostAvatarUrl(post.repliedPost, post, avatarUrl, fallbackUsername)
   const quoteAvatarUrl = relatedPostAvatarUrl(post.quotedPost, post, avatarUrl, fallbackUsername)
   const quotedLinkedPost = findQuotedPostInCollection(post.quotedPost, collection, post, fallbackUsername)
-  return <article className="detail-post">
+  return <article className={`detail-post ${repost ? 'repost-detail-post' : ''}`}>
+    {repost && <RepostNotice name={repost.reposterName} locale={locale} />}
     {post.repliedPost && <div className="detail-reply-parent"><ReplyParentPost post={post.repliedPost} copy={copy} locale={locale} avatarUrl={parentAvatarUrl} /></div>}
     <div className="detail-post-author">
-      <div className="avatar"><img src={profileIconSrc(avatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>
+      <div className="avatar"><img src={profileIconSrc(displayAvatarUrl)} alt="" onError={e => useDefaultProfileIcon(e.currentTarget)} /></div>
       <div className="detail-author-text"><b>{authorName}</b>{username && <span>@{username.replace(/^@/, '')}</span>}</div>
 <PostMoreMenu post={post} copy={copy} fallbackUsername={username} onCopy={onCopy} />
     </div>
     {replyingTo && <ReplyToNotice username={replyingTo} locale={locale} />}
-    <p className="detail-post-text">{renderPostText(post.text, post.urls)}</p>
+    <p className="detail-post-text">{renderPostText(displayText, post.urls)}</p>
 {visibleHashtags.length ? <div className="hashtags">{visibleHashtags.map(h => <span key={h}>#{h.replace(/^#/, '')}</span>)}</div> : null}
     {post.media?.length ? <MediaGrid media={post.media} copy={copy} postUrl={url} onMediaOpen={index => onMediaOpen(post, index)} /> : null}
     {post.quotedPost && <QuotedPostCard post={post.quotedPost} copy={copy} locale={locale} avatarUrl={quoteAvatarUrl} linkedPost={quotedLinkedPost} onDetail={onDetail} />}
-    <DetailMeta createdAt={post.createdAt} viewCount={post.viewCount} locale={locale} />
+    <DetailMeta createdAt={displayCreatedAt} viewCount={post.viewCount} locale={locale} />
     <div className="detail-actions">
       <span><PostActionIcon name="reply" /> {count(post.replyCount)}</span>
       <span><PostActionIcon name="retweet" /> {count(post.repostCount)}</span>
