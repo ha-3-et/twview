@@ -3235,4 +3235,4 @@ function DetailPost({ post, collection, copy, locale, avatarUrl, fallbackDisplay
 function EmptyState({ copy, onImport }: { copy: Copy; onImport: () => void }) { return <div className="empty"><div className="empty-icon"><FileUp /></div><h2>{copy.empty.title}</h2><p>{copy.empty.body}</p><button className="primary-button" onClick={onImport}>{copy.empty.action}</button></div> }
 
 createRoot(document.getElementById('root')!).render(<App />)
-if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register(`${publicBase}sw.js`).catch(() => undefined)
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register(`${publicBase}sw.js`, { updateViaCache: 'none' }).catch(() => undefined)
