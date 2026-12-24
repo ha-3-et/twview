@@ -161,27 +161,40 @@ const useAnimatedClose = (onClose: () => void) => {
   }, [closing, onClose])
   return { closing, close }
 }
+let bodyScrollLockCount = 0
+let savedBodyScrollY = 0
+let savedBodyOverflow = ''
+let savedBodyPosition = ''
+let savedBodyTop = ''
+let savedBodyWidth = ''
+let savedHtmlOverscroll = ''
 const useBodyScrollLock = (active = true) => {
   useEffect(() => {
     if (!active) return
-    const scrollY = window.scrollY
-    const previousBodyOverflow = document.body.style.overflow
-    const previousBodyPosition = document.body.style.position
-    const previousBodyTop = document.body.style.top
-    const previousBodyWidth = document.body.style.width
-    const previousHtmlOverscroll = document.documentElement.style.overscrollBehavior
-    document.body.style.overflow = 'hidden'
-    document.body.style.position = 'fixed'
-    document.body.style.top = `-${scrollY}px`
-    document.body.style.width = '100%'
-    document.documentElement.style.overscrollBehavior = 'none'
+    if (bodyScrollLockCount === 0) {
+      savedBodyScrollY = window.scrollY
+      savedBodyOverflow = document.body.style.overflow
+      savedBodyPosition = document.body.style.position
+      savedBodyTop = document.body.style.top
+      savedBodyWidth = document.body.style.width
+      savedHtmlOverscroll = document.documentElement.style.overscrollBehavior
+      document.body.style.overflow = 'hidden'
+      document.body.style.position = 'fixed'
+      document.body.style.top = `-${savedBodyScrollY}px`
+      document.body.style.width = '100%'
+      document.documentElement.style.overscrollBehavior = 'none'
+    }
+    bodyScrollLockCount += 1
     return () => {
-      document.body.style.overflow = previousBodyOverflow
-      document.body.style.position = previousBodyPosition
-      document.body.style.top = previousBodyTop
-      document.body.style.width = previousBodyWidth
-      document.documentElement.style.overscrollBehavior = previousHtmlOverscroll
-      window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' })
+      bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1)
+      if (bodyScrollLockCount === 0) {
+        document.body.style.overflow = savedBodyOverflow
+        document.body.style.position = savedBodyPosition
+        document.body.style.top = savedBodyTop
+        document.body.style.width = savedBodyWidth
+        document.documentElement.style.overscrollBehavior = savedHtmlOverscroll
+        window.scrollTo({ top: savedBodyScrollY, left: 0, behavior: 'auto' })
+      }
     }
   }, [active])
 }
@@ -2124,7 +2137,7 @@ function App() {
     }
     setMediaViewer(null)
   }
-  useBodyScrollLock(Boolean(mediaViewer))
+  useBodyScrollLock(Boolean(mediaViewer || drawer))
   useDetailScrollbarHidden(Boolean(detail))
 
   return <div className="app-shell">
@@ -2706,6 +2719,7 @@ function ProfileEditDialog({ collection, copy, onSave, onCancel }: { collection:
 }
 
 function ImageUrlDialog({ copy, initialValue, onCancel, onNext }: { copy: Copy; initialValue: string; onCancel: () => void; onNext: (url: string) => void }) {
+  useBodyScrollLock()
   const [value, setValue] = useState(initialValue)
   const [error, setError] = useState('')
   const { closing, close } = useAnimatedClose(onCancel)
@@ -2728,6 +2742,7 @@ function ImageUrlDialog({ copy, initialValue, onCancel, onNext }: { copy: Copy; 
 }
 
 function MediaEditDialog({ copy, target, url, onBack, onApply }: { copy: Copy; target: ProfileMediaEditTarget; url: string; onBack: () => void; onApply: (url: string) => void }) {
+  useBodyScrollLock()
   const [scale, setScale] = useState(1)
   const [corsEnabled, setCorsEnabled] = useState(true)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
@@ -2846,6 +2861,7 @@ function PostShareMenu({ url, copy, onCopy }: { url: string; copy: Copy; onCopy:
 }
 
 function PostDataDialog({ copy, data, onCopy, onClose }: { copy: Copy; data: string; onCopy: () => void; onClose: () => void }) {
+  useBodyScrollLock()
   const { closing, close } = useAnimatedClose(onClose)
   return <div className={`post-data-layer ${closing ? 'modal-exiting' : ''}`} role="presentation" onClick={e => e.stopPropagation()}><button className="post-data-backdrop" aria-label={copy.cancel} onClick={close} /><section className="post-data-dialog" role="dialog" aria-modal="true" aria-labelledby="post-data-title"><header><button className="icon-button" onClick={close} aria-label={copy.cancel}><X size={22} /></button><h2 id="post-data-title">{copy.postMenu.dataTitle}</h2><button className="post-data-copy" onClick={onCopy}>{copy.postMenu.copyData}</button></header><pre>{data}</pre></section></div>
 }
@@ -3108,6 +3124,7 @@ function SettingsView({ theme, language, font, appLanguage, copy, setTheme, setL
   return <section className="screen settings-screen"><small>{copy.settings.appearance}</small><div className="setting-card"><span><Sun size={19} /> {copy.settings.displayMode}</span><select value={theme} onChange={e => setTheme(e.target.value as Theme)}><option value="light">{copy.theme.light}</option><option value="dark">{copy.theme.dark}</option><option value="system">{copy.theme.system}</option></select></div><div className="setting-card"><span><Languages size={19} /> {copy.settings.language}</span><select value={language} onChange={e => setLanguage(e.target.value as LanguageSetting)}><option value="auto">{copy.settings.autoRegion} ({messages[appLanguage].languageName})</option><option value="ja">{messages.ja.languageName}</option><option value="en">{messages.en.languageName}</option></select></div><div className="setting-card"><span><IconLetterCase stroke={2} size={19} /> {copy.settings.font}</span><select value={font} onChange={e => setFont(e.target.value as FontSetting)}><option value="noto">{copy.font.noto}</option><option value="system">{copy.font.system}</option></select></div><small>{copy.settings.legal}</small><div className="setting-card"><span><FileText size={19} /> {copy.settings.terms}</span><button className="text-button" onClick={() => setLegalOpen('terms')}>{copy.legal.open}</button></div><div className="setting-card"><span><FileText size={19} /> {copy.settings.privacyPolicy}</span><button className="text-button" onClick={() => setLegalOpen('privacy')}>{copy.legal.open}</button></div><small>{copy.settings.localData}</small><div className="setting-card"><span><Bookmark size={19} /> {copy.nav.bookmarks}</span><button className="danger-button" onClick={onClearBookmarks}>{copy.settings.delete}</button></div><p className="settings-note">{copy.settings.note}</p>{legalOpen === 'terms' && <LegalDialog title={copy.legal.termsTitle} sections={copy.legal.termsSections} closeLabel={copy.legal.close} onClose={() => setLegalOpen(null)} />}{legalOpen === 'privacy' && <LegalDialog title={copy.legal.privacyTitle} sections={copy.legal.privacySections} closeLabel={copy.legal.close} onClose={() => setLegalOpen(null)} />}</section>
 }
 function LegalDialog({ title, sections, closeLabel, onClose }: { title: string; sections: { heading: string; body: string }[]; closeLabel: string; onClose: () => void }) {
+  useBodyScrollLock()
   const { closing, close } = useAnimatedClose(onClose)
   return <div className={`confirm-layer ${closing ? 'modal-exiting' : ''}`} role="presentation"><button className="confirm-backdrop" aria-label={closeLabel} onClick={close} /><section className="legal-dialog" role="dialog" aria-modal="true" aria-labelledby="legal-title"><header><h2 id="legal-title">{title}</h2><button className="icon-button" onClick={close} aria-label={closeLabel}><X size={22} /></button></header><div className="legal-content">{sections.map(section => <section key={section.heading}><h3>{section.heading}</h3><p>{section.body}</p></section>)}</div><button className="primary-button" onClick={close}>{closeLabel}</button></section></div>
 }
@@ -3346,6 +3363,7 @@ function CsvTableEditor({ copy, value, onChange }: { copy: Copy; value: string; 
 
 function SourceEditorFullscreen({ copy, format, value, error, saving, onChange, onClose, onReset, onSave }: { copy: Copy; format: Collection['sourceFormat']; value: string; error: string; saving: boolean; onChange: (value: string) => void; onClose: () => void; onReset: () => void; onSave: (value: string) => Promise<boolean> }) {
   const isCsv = format === 'CSV'
+  useBodyScrollLock()
   const latestValue = useRef(value)
   useEffect(() => { latestValue.current = value }, [value])
   const updateValue = (nextValue: string) => {
@@ -3367,6 +3385,7 @@ function Scrim({ onClick }: { onClick: () => void }) {
   return <div className="scrim" role="presentation" onClick={onClick} />
 }
 function AdvancedSearchDialog({ copy, filters, setFilters, onClose, onSearch }: { copy: Copy; filters: AdvancedSearchFilters; setFilters: (filters: AdvancedSearchFilters) => void; onClose: () => void; onSearch: () => void }) {
+  useBodyScrollLock()
   const update = (key: 'minReplies' | 'minLikes' | 'minReposts' | 'since' | 'until', value: string) => setFilters({ ...filters, [key]: value })
   const { closing, close } = useAnimatedClose(onClose)
   return <div className={`advanced-layer ${closing ? 'modal-exiting' : ''}`}><button className="advanced-backdrop" aria-label={copy.cancel} onClick={close} /><section className="advanced-dialog" role="dialog" aria-modal="true" aria-labelledby="advanced-title"><header className="advanced-header"><button className="icon-button" onClick={close} aria-label={copy.cancel}><X size={22} /></button><h2 id="advanced-title">{copy.advancedSearch.title}</h2><button className="advanced-search-button" onClick={onSearch}>{copy.search}</button></header><div className="advanced-content"><h3>{copy.advancedSearch.filters}</h3><label className="advanced-checkbox-field"><input type="checkbox" checked={filters.includeReposts} onChange={e => setFilters({ ...filters, includeReposts: e.target.checked })} /><span>{copy.advancedSearch.includeReposts}</span></label><h3>{copy.advancedSearch.engagement}</h3><AdvancedNumberField value={filters.minReplies} onChange={v => update('minReplies', v)} placeholder={copy.advancedSearch.minReplies} help={copy.advancedSearch.exampleReplies} /><AdvancedNumberField value={filters.minLikes} onChange={v => update('minLikes', v)} placeholder={copy.advancedSearch.minLikes} help={copy.advancedSearch.exampleLikes} /><AdvancedNumberField value={filters.minReposts} onChange={v => update('minReposts', v)} placeholder={copy.advancedSearch.minReposts} help={copy.advancedSearch.exampleReposts} /><h3>{copy.advancedSearch.dates}</h3><label className="advanced-date-field"><span>{copy.advancedSearch.since}</span><input type="date" value={filters.since} onChange={e => update('since', e.target.value)} /></label><label className="advanced-date-field"><span>{copy.advancedSearch.until}</span><input type="date" value={filters.until} onChange={e => update('until', e.target.value)} /></label><button className="advanced-clear" onClick={() => setFilters({ ...emptyAdvancedFilters, includeReposts: filters.includeReposts })}>{copy.advancedSearch.clear}</button></div></section></div>
@@ -3375,6 +3394,7 @@ function AdvancedNumberField({ value, onChange, placeholder, help }: { value: st
   return <label className="advanced-number-field"><input type="number" min="0" inputMode="numeric" value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} /><small>{help}</small></label>
 }
 function AddPostDialog({ collection, copy, appLanguage, onSave, onCancel }: { collection: Collection; copy: Copy; appLanguage: AppLanguage; onSave: (collection: Collection, draft: ManualPostDraft) => void; onCancel: () => void }) {
+  useBodyScrollLock()
   const [draft, setDraft] = useState<ManualPostDraft>({
     text: '',
     postUrl: '',
@@ -3414,10 +3434,12 @@ function AddPostDialog({ collection, copy, appLanguage, onSave, onCancel }: { co
   </form></div>
 }
 function RenameCollectionDialog({ copy, value, onChange, onSave, onCancel }: { copy: Copy; value: string; onChange: (value: string) => void; onSave: () => void; onCancel: () => void }) {
+  useBodyScrollLock()
   const { closing, close } = useAnimatedClose(onCancel)
   return <div className={`confirm-layer ${closing ? 'modal-exiting' : ''}`} role="presentation"><button className="confirm-backdrop" aria-label={copy.cancel} onClick={close} /><form className="rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-title" onSubmit={e => { e.preventDefault(); onSave() }}><h2 id="rename-title">{copy.renameCollection}</h2><label><span>{copy.renameCollectionPrompt}</span><input value={value} onChange={e => onChange(e.target.value)} /></label><div className="rename-actions"><button type="button" className="confirm-cancel" onClick={close}>{copy.cancel}</button><button type="submit" className="rename-save" disabled={!value.trim()}>{copy.renameCollection}</button></div></form></div>
 }
 function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel }: { title: string; body: string; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void }) {
+  useBodyScrollLock()
   const { closing, close } = useAnimatedClose(onCancel)
   return <div className={`confirm-layer ${closing ? 'modal-exiting' : ''}`} role="presentation"><button className="confirm-backdrop" aria-label={cancelLabel} onClick={close} /><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><h2 id="confirm-title">{title}</h2><p>{body}</p><div className="confirm-actions"><button className="confirm-delete" onClick={onConfirm}>{confirmLabel}</button><button className="confirm-cancel" onClick={close}>{cancelLabel}</button></div></section></div>
 }
