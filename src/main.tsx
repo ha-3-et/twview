@@ -3961,15 +3961,16 @@ function App() {
             const saved = imported[key];
             if (typeof item.count === "number" && saved >= 0 && saved === item.count)
               continue;
-            if (typeof item.count !== "number") continue;
+            if (typeof item.count !== "number" && saved >= 0) continue;
           }
           const fileRes = await fetch(
             `${apiBase}/api/output-file?path=${encodeURIComponent(item.output)}`,
           );
           if (!fileRes.ok) continue;
-          const blob = await fileRes.blob();
+          const text = await fileRes.text();
+          const lineCount = text.split(/\r?\n/).filter(Boolean).length;
           const fileName = item.output.split(/[/\\]/).pop() || "twtoru.jsonl";
-          const file = new File([blob], fileName, {
+          const file = new File([text], fileName, {
             type: "application/x-ndjson",
           });
           if (item.mode === "follow") {
@@ -3996,7 +3997,7 @@ function App() {
             await beginImport([file], target.type, undefined, target.id);
           }
           imported[key] =
-            typeof item.count === "number" ? item.count : (imported[key] ?? -1);
+            typeof item.count === "number" ? item.count : lineCount;
           saveJson(importedOutputsKey, imported);
         }
       } catch {
@@ -8074,7 +8075,8 @@ function TwtoruFetchView({
     const key = normalizeOutputKey(outputPath);
     if (!(key in importedOutputs)) return false;
     const saved = importedOutputs[key];
-    if (typeof count === "number" && saved >= 0) return saved === count;
+    if (saved < 0) return false;
+    if (typeof count === "number") return saved === count;
     return true;
   };
   const [importedResultKey, setImportedResultKey] = useState("");
@@ -8198,9 +8200,10 @@ function TwtoruFetchView({
           }
           throw new Error(detail);
         }
-        const blob = await response.blob();
+        const text = await response.text();
+        const lineCount = text.split(/\r?\n/).filter(Boolean).length;
         const fileName = outputPath.split(/[/\\]/).pop() || "twtoru.jsonl";
-        const file = new File([blob], fileName, {
+        const file = new File([text], fileName, {
           type: "application/x-ndjson",
         });
         const resolved = meta ?? inferMetaFromOutputPath(outputPath);
@@ -8237,7 +8240,10 @@ function TwtoruFetchView({
             effectiveTargetId || undefined,
           );
         }
-        markOutputImported(outputPath, meta?.count);
+        markOutputImported(
+          outputPath,
+          typeof meta?.count === "number" ? meta.count : lineCount,
+        );
         return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -9124,9 +9130,16 @@ function TwtoruFetchView({
             state.last_output &&
             (() => {
               const currentResultKey = `${state.last_output}|${state.logs.length}`;
+              const matchesCurrentOutput =
+                outputInfo.exists &&
+                normalizeOutputKey(defaultOutputPath(mode, value, relation)) ===
+                  normalizeOutputKey(state.last_output);
               const alreadyImported =
                 importedResultKey === currentResultKey ||
-                isOutputAlreadyImported(state.last_output);
+                isOutputAlreadyImported(
+                  state.last_output,
+                  matchesCurrentOutput ? outputInfo.count : undefined,
+                );
               return (
                 <button
                   type="button"
