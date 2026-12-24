@@ -1745,6 +1745,7 @@ button:disabled:hover {
 .post-actions span {
   min-width: 0;
   display: inline-flex;
+  align-items: center;
   flex: 0 1 auto;
   gap: 4px;
   white-space: nowrap;
