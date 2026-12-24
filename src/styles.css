@@ -1180,6 +1180,7 @@ button:disabled:hover {
 .repost-notice-icon .post-action-icon {
   width: 15px;
   height: 15px;
+  bottom: 1px;
 }
 .repost-notice-text {
   min-width: 0;
@@ -1756,7 +1757,6 @@ button:disabled:hover {
   width: 18px;
   height: 18px;
   position: relative;
-  bottom: 1px;
 }
 .post-image-icon {
   position: relative;
