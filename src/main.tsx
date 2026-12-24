@@ -2372,13 +2372,16 @@ function DrawerContent({ collections, total, currentView, copy, locale, onNav, o
 
 function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks, onBookmark, onDetail, onMediaOpen, onCopy, onProfileEdit, onAudienceSelect }: { collection: Collection; copy: Copy; locale: string; query: string; advancedFilters: AdvancedSearchFilters; bookmarks: string[]; onBookmark: (p: Post) => void; onDetail: (p: Post) => void; onMediaOpen: (post: Post, collection: Collection, index: number) => void; onCopy: (value: string, message: string) => void; onProfileEdit: (collection: Collection, profile: Profile) => void; onAudienceSelect?: (type: AudienceType) => void }) {
   const [tab, setTab] = useState<TimelineTab>(() => savedTimelineTab(collection.id))
+  const [contentTab, setContentTab] = useState<TimelineTab>(() => savedTimelineTab(collection.id))
   const [sortMode, setSortMode] = useState<SortMode>('newest')
+  const [contentSortMode, setContentSortMode] = useState<SortMode>('newest')
   const [sortOpen, setSortOpen] = useState(false)
   const [sortSubmenuOpen, setSortSubmenuOpen] = useState(false)
   const [tabLoading, setTabLoading] = useState(false)
   const [readyViewKey, setReadyViewKey] = useState('')
   const [visibleCount, setVisibleCount] = useState(timelinePageSize)
   const tabTimer = useRef<number | null>(null)
+  const switchRaf = useRef<number | null>(null)
   const timelineContentRef = useRef<HTMLDivElement | null>(null)
   const deferredQuery = useDeferredValue(query)
   const parsedQuery = useMemo(() => parseSearchQuery(deferredQuery), [deferredQuery])
@@ -2392,14 +2395,20 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const searchKey = useMemo(() => searchMode ? JSON.stringify({ query: deferredQuery.trim(), advancedFilters }) : '', [searchMode, deferredQuery, advancedFilters])
   const previousSearchKey = useRef('')
   const wasSearchMode = useRef(false)
-  useEffect(() => () => { if (tabTimer.current) window.clearTimeout(tabTimer.current) }, [])
+  useEffect(() => () => {
+    if (tabTimer.current) window.clearTimeout(tabTimer.current)
+    if (switchRaf.current) window.cancelAnimationFrame(switchRaf.current)
+  }, [])
   useEffect(() => {
     if (tabTimer.current) window.clearTimeout(tabTimer.current)
+    if (switchRaf.current) window.cancelAnimationFrame(switchRaf.current)
     setSortOpen(false)
     setSortSubmenuOpen(false)
     setTabLoading(false)
     const savedTab = savedTimelineTab(collection.id)
-    setTab(!account && savedTab === 'replies' ? 'posts' : savedTab)
+    const nextTab = !account && savedTab === 'replies' ? 'posts' : savedTab
+    setTab(nextTab)
+    setContentTab(nextTab)
   }, [collection.id, account])
   useEffect(() => {
     if (searchMode) return
@@ -2407,16 +2416,21 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
     saveJson(timelineTabsKey, { ...saved, [collection.id]: tab })
   }, [collection.id, tab, searchMode])
   useEffect(() => {
-    if (!hasReposts && tab === 'reposts') setTab('posts')
+    if (!hasReposts && tab === 'reposts') {
+      setTab('posts')
+      setContentTab('posts')
+    }
   }, [hasReposts, tab])
   useEffect(() => {
     if (searchMode) {
       if (previousSearchKey.current !== searchKey) {
         if (tabTimer.current) window.clearTimeout(tabTimer.current)
+        if (switchRaf.current) window.cancelAnimationFrame(switchRaf.current)
         setSortOpen(false)
         setSortSubmenuOpen(false)
         setTabLoading(false)
         setTab('posts')
+        setContentTab('posts')
         previousSearchKey.current = searchKey
       }
       wasSearchMode.current = true
@@ -2424,7 +2438,9 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
     }
     previousSearchKey.current = ''
     if (wasSearchMode.current) {
-      setTab(savedTimelineTab(collection.id))
+      const savedTab = savedTimelineTab(collection.id)
+      setTab(savedTab)
+      setContentTab(savedTab)
       wasSearchMode.current = false
     }
   }, [collection.id, searchKey, searchMode])
@@ -2433,7 +2449,7 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
       ? searchablePosts
           .filter(({ post, haystack }) => {
             if (post.type === 'repost' && !advancedFilters.includeReposts) return false
-            const typeMatch = tab === 'media' ? !!post.media?.length : true
+            const typeMatch = contentTab === 'media' ? !!post.media?.length : true
             return typeMatch
               && matchesParsedSearch(haystack, parsedQuery)
               && matchesParsedSearchCommands(post, parsedQuery)
@@ -2441,12 +2457,12 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
           })
           .map(({ post }) => post)
       : collection.posts.filter(post => account
-          ? tab === 'replies' ? post.type === 'reply' : tab === 'reposts' ? post.type === 'repost' : tab === 'media' ? !!post.media?.length && post.type !== 'repost' : post.type !== 'reply' && post.type !== 'repost'
-          : tab === 'media' ? !!post.media?.length && post.type !== 'repost' : true)
+          ? contentTab === 'replies' ? post.type === 'reply' : contentTab === 'reposts' ? post.type === 'repost' : contentTab === 'media' ? !!post.media?.length && post.type !== 'repost' : post.type !== 'reply' && post.type !== 'repost'
+          : contentTab === 'media' ? !!post.media?.length && post.type !== 'repost' : true)
 
-    const useTrending = searchMode && tab === 'posts'
-    const usePopular = !searchMode && sortMode === 'popular'
-    const oldest = !searchMode && sortMode === 'oldest'
+    const useTrending = searchMode && contentTab === 'posts'
+    const usePopular = !searchMode && contentSortMode === 'popular'
+    const oldest = !searchMode && contentSortMode === 'oldest'
     const keyed = source.map(post => ({
       post,
       ts: dateTimestamp(post.createdAt),
@@ -2457,8 +2473,8 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
       return oldest ? a.ts - b.ts : b.ts - a.ts
     })
     return keyed.map(item => item.post)
-  }, [collection.posts, searchablePosts, parsedQuery, searchMode, advancedFilters, advancedActive, tab, sortMode, account])
-  useEffect(() => setVisibleCount(timelinePageSize), [collection.id, searchKey, tab, sortMode, advancedActive])
+  }, [collection.posts, searchablePosts, parsedQuery, searchMode, advancedFilters, advancedActive, contentTab, contentSortMode, account])
+  useEffect(() => setVisibleCount(timelinePageSize), [collection.id, searchKey, contentTab, contentSortMode, advancedActive])
   useEffect(() => {
     if (visibleCount >= posts.length) return
     const loadMore = () => {
@@ -2477,8 +2493,8 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['media', copy.searchTabs.media]]
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
   const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
-  const viewKey = `${collection.id}|${tab}|${sortMode}|${searchKey}`
-  const isTimelineLoading = tabLoading || readyViewKey !== viewKey
+  const viewKey = `${collection.id}|${contentTab}|${contentSortMode}|${searchKey}`
+  const isTimelineLoading = tabLoading || tab !== contentTab || sortMode !== contentSortMode || readyViewKey !== viewKey
   useEffect(() => {
     let cancelled = false
     let rafId = 0
@@ -2534,23 +2550,28 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
       cleanups.forEach(fn => fn())
     }
   }, [viewKey])
-  const withTimelineLoading = (action: () => void) => {
+  const withTimelineLoading = (immediate: () => void, deferred: () => void) => {
     if (tabTimer.current) window.clearTimeout(tabTimer.current)
+    if (switchRaf.current) window.cancelAnimationFrame(switchRaf.current)
     setTabLoading(true)
-    action()
+    immediate()
+    switchRaf.current = window.requestAnimationFrame(() => {
+      switchRaf.current = null
+      deferred()
+    })
   }
   const scrollTimelineTop = scrollPageTop
   const chooseTab = (next: TimelineTab) => {
     setSortOpen(false)
     setSortSubmenuOpen(false)
     if (next === tab) return
-    withTimelineLoading(() => { setTab(next); scrollTimelineTop() })
+    withTimelineLoading(() => { setTab(next); scrollTimelineTop() }, () => setContentTab(next))
   }
   const chooseSort = (mode: SortMode) => {
     setSortOpen(false)
     setSortSubmenuOpen(false)
     if (mode === sortMode) return
-    withTimelineLoading(() => { setSortMode(mode); scrollTimelineTop() })
+    withTimelineLoading(() => { setSortMode(mode); scrollTimelineTop() }, () => setContentSortMode(mode))
   }
   const togglePostsMenu = () => {
     setSortSubmenuOpen(false)
