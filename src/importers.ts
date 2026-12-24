@@ -32,6 +32,10 @@ const dateTimestamp = (value: string) => {
   const parsed = Date.parse(normalizeDate(value))
   return Number.isNaN(parsed) ? 0 : parsed
 }
+const sortPostsByDateDesc = (posts: Post[]) => posts
+  .map(post => ({ post, ts: dateTimestamp(post.createdAt) }))
+  .sort((a, b) => b.ts - a.ts)
+  .map(item => item.post)
 const asPostType = (value: string): PostType => {
   const v = value.toLowerCase()
   if (v.includes('reply')) return 'reply'
@@ -426,7 +430,7 @@ const buildTwscrapeCollection = (tweets: JsonObject[], filename: string): Import
     const existing = unique.get(key)
     unique.set(key, existing ? mergeDuplicatePost(existing, post) : post)
   })
-  const sortedPosts = [...unique.values()].sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
+  const sortedPosts = sortPostsByDateDesc([...unique.values()])
   const firstPost = sortedPosts[0]
   const firstTweet = tweets.find(tweet => (jsonString(tweet.id_str) || jsonString(tweet.id)) === firstPost.id) || tweets[0]
   const user = isObject(firstTweet.user) ? firstTweet.user : {}
@@ -460,7 +464,7 @@ const buildXApiCollection = (json: unknown, filename: string): ImportResult => {
   const usersById = xApiUserMaps(root)
   const tweetsById = xApiTweetMaps(root)
   const mediaByKey = xApiMediaMaps(root)
-  const posts = tweets.map(tweet => xApiPost(tweet, usersById, tweetsById, mediaByKey)).filter(post => post.id && post.text).sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
+  const posts = sortPostsByDateDesc(tweets.map(tweet => xApiPost(tweet, usersById, tweetsById, mediaByKey)).filter(post => post.id && post.text))
   if (!posts.length) throw new Error('有効なツイートを読み込めませんでした。')
   const usernames = new Set(posts.map(post => handle(post.username || '')).filter(Boolean))
   const normalizedTags = (post: Post) => new Set((post.hashtags || []).map(tag => tag.trim().replace(/^#/, '').toLocaleLowerCase()).filter(Boolean))
@@ -681,7 +685,7 @@ function buildCollection(rows: Row[], format: 'CSV' | 'XML' | 'JSON', filename: 
     try { const post = map(row); if (!post.id || !post.text) { warnings.push(`${i + 1}行目: IDまたは本文がありません`); return }; const key = dedupeKey(post); const existing = unique.get(key); unique.set(key, existing ? mergeDuplicatePost(existing, post) : post) }
     catch { warnings.push(`${i + 1}行目を解析できませんでした`) }
   })
-  const posts = [...unique.values()].sort((a, b) => dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt))
+  const posts = sortPostsByDateDesc([...unique.values()])
   const hashtagValues = (post: Post) => {
     const structured = post.hashtags || []
     const inline = [...post.text.matchAll(/[#\uFF03]([^\s#\uFF03]+)/g)].map(match => match[1])

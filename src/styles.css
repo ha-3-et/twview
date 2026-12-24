@@ -667,6 +667,24 @@ button:disabled:hover {
 .timeline {
   min-height: 400px;
 }
+.timeline {
+  position: relative;
+}
+.timeline.is-loading {
+  min-height: 180px;
+}
+.timeline-loading-overlay {
+  position: relative;
+  z-index: 2;
+}
+.timeline-content.is-loading {
+  position: absolute;
+  inset: 0 0 auto 0;
+  opacity: 0;
+  pointer-events: none;
+  max-height: 100vh;
+  overflow: hidden;
+}
 .timeline-loading {
   min-height: 180px;
   display: grid;
@@ -3449,6 +3467,25 @@ button:disabled:hover {
   font-size: 15px;
 }
 :root[data-theme="dark"] .advanced-date-field span {
+  color: #e7e9ea;
+}
+.advanced-checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  cursor: pointer;
+  color: #0f1419;
+  font-size: 15px;
+}
+.advanced-checkbox-field input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #1d9bf0;
+  cursor: pointer;
+}
+:root[data-theme="dark"] .advanced-checkbox-field {
   color: #e7e9ea;
 }
 .advanced-clear {

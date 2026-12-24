@@ -21,7 +21,7 @@ type SortMode = 'newest' | 'oldest' | 'popular'
 type TimelineTab = 'posts' | 'replies' | 'reposts' | 'media'
 type NavIconName = 'home' | 'bookmark' | 'layout-grid' | 'file-import' | 'settings' | 'info-circle'
 type SettingsState = { theme?: Theme; language?: LanguageSetting; font?: FontSetting | 'twitter' | 'inter' }
-type AdvancedSearchFilters = { minReplies: string; minLikes: string; minReposts: string; since: string; until: string }
+type AdvancedSearchFilters = { minReplies: string; minLikes: string; minReposts: string; since: string; until: string; includeReposts: boolean }
 type ManualPostDraft = {
   text: string
   postUrl: string
@@ -61,7 +61,8 @@ const profileIconBase = `${publicBase}assets/profile/icon/`
 const sidebarCollectionIconBase = `${publicBase}assets/sidebar/collection/icon/`
 const defaultProfileIcon = `${publicBase}assets/profile/icon/default_profile_400x400.png`
 const appLogoPath = `${publicBase}assets/logo/twview_logo.png`
-const emptyAdvancedFilters: AdvancedSearchFilters = { minReplies: '', minLikes: '', minReposts: '', since: '', until: '' }
+const searchIncludeRepostsKey = 'x-archive-search-include-reposts'
+const emptyAdvancedFilters: AdvancedSearchFilters = { minReplies: '', minLikes: '', minReposts: '', since: '', until: '', includeReposts: false }
 const timelinePageSize = 80
 const largeCollectionPostLimit = 2000
 const storedSourceTextLimit = 1_000_000
@@ -412,41 +413,75 @@ type RepostDisplay = {
   originalText: string
   originalCreatedAt: string
 }
+const rawRetweetedCache = new WeakMap<Post, { authorName?: string; username?: string; avatarUrl?: string; text?: string; createdAt?: string } | null>()
 const parseRawRetweetedTweet = (post: Post): { authorName?: string; username?: string; avatarUrl?: string; text?: string; createdAt?: string } | undefined => {
+  if (rawRetweetedCache.has(post)) return rawRetweetedCache.get(post) || undefined
   const rawValue = post.raw?.retweetedTweet
-  if (!rawValue || rawValue === 'null' || rawValue === 'undefined') return undefined
+  if (!rawValue || rawValue === 'null' || rawValue === 'undefined') {
+    rawRetweetedCache.set(post, null)
+    return undefined
+  }
   try {
     const parsed = JSON.parse(rawValue) as Record<string, unknown>
-    if (!parsed || typeof parsed !== 'object') return undefined
+    if (!parsed || typeof parsed !== 'object') {
+      rawRetweetedCache.set(post, null)
+      return undefined
+    }
     const user = (parsed.user && typeof parsed.user === 'object' ? parsed.user : {}) as Record<string, unknown>
     const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-    return {
+    const result = {
       authorName: str(user.displayname) || str(user.name) || undefined,
       username: str(user.username).replace(/^@/, '') || undefined,
       avatarUrl: str(user.profileImageUrl) || str(user.profile_image_url) || undefined,
       text: str(parsed.rawContent) || str(parsed.text) || undefined,
       createdAt: str(parsed.date) || str(parsed.created_at) || undefined
     }
+    rawRetweetedCache.set(post, result)
+    return result
   } catch {
+    rawRetweetedCache.set(post, null)
     return undefined
   }
 }
+const collectionUserInfoCache = new WeakMap<Collection, Map<string, { name?: string; avatarUrl?: string }>>()
+const getCollectionUserInfoMap = (collection: Collection) => {
+  const cached = collectionUserInfoCache.get(collection)
+  if (cached) return cached
+  const map = new Map<string, { name?: string; avatarUrl?: string }>()
+  for (const item of collection.posts) {
+    if (item.type === 'repost') continue
+    const key = item.username?.trim().replace(/^@/, '').toLowerCase()
+    if (!key) continue
+    const prev = map.get(key)
+    const name = prev?.name || (!isUnknownAuthorName(item.authorName) ? item.authorName?.trim() : undefined)
+    const avatarUrl = prev?.avatarUrl || item.authorAvatarUrl?.trim() || undefined
+    if (name || avatarUrl) map.set(key, { name, avatarUrl })
+  }
+  const audiences = [
+    collection.people,
+    collection.audiences?.followers,
+    collection.audiences?.following,
+    collection.audiences?.verified_followers
+  ]
+  for (const list of audiences) {
+    if (!list) continue
+    for (const user of list) {
+      const key = user.username?.trim().replace(/^@/, '').toLowerCase()
+      if (!key) continue
+      const prev = map.get(key)
+      const name = prev?.name || user.name?.trim() || undefined
+      const avatarUrl = prev?.avatarUrl || user.profileImageUrl?.trim() || undefined
+      if (name || avatarUrl) map.set(key, { name, avatarUrl })
+    }
+  }
+  collectionUserInfoCache.set(collection, map)
+  return map
+}
 const findUserInfoByHandle = (collection: Collection | undefined, targetHandle: string): { name?: string; avatarUrl?: string } => {
   if (!collection || !targetHandle) return {}
-  const matchPost = collection.posts.find(item => item.type !== 'repost' && sameHandle(item.username, targetHandle))
-  const nameFromPost = matchPost && !isUnknownAuthorName(matchPost.authorName) ? matchPost.authorName?.trim() : undefined
-  const avatarFromPost = matchPost?.authorAvatarUrl?.trim() || undefined
-  const audienceLists = [
-    ...(collection.people || []),
-    ...(collection.audiences?.followers || []),
-    ...(collection.audiences?.following || []),
-    ...(collection.audiences?.verified_followers || [])
-  ]
-  const matchUser = audienceLists.find(user => sameHandle(user.username, targetHandle))
-  return {
-    name: nameFromPost || matchUser?.name?.trim() || undefined,
-    avatarUrl: avatarFromPost || matchUser?.profileImageUrl?.trim() || undefined
-  }
+  const key = targetHandle.trim().replace(/^@/, '').toLowerCase()
+  if (!key) return {}
+  return getCollectionUserInfoMap(collection).get(key) || {}
 }
 const resolveRepostDisplay = (
   post: Post,
@@ -484,9 +519,15 @@ const sortableDateText = (date: string) => {
   if (slash) return `${slash[1]}-${slash[2].padStart(2, '0')}-${slash[3].padStart(2, '0')}T${(slash[4] || '00').padStart(2, '0')}:${slash[5] || '00'}:${slash[6] || '00'}`
   return raw
 }
+const dateTimestampCache = new Map<string, number>()
 const dateTimestamp = (date: string) => {
+  const cached = dateTimestampCache.get(date)
+  if (cached !== undefined) return cached
   const parsed = Date.parse(sortableDateText(date))
-  return Number.isNaN(parsed) ? 0 : parsed
+  const value = Number.isNaN(parsed) ? 0 : parsed
+  if (dateTimestampCache.size > 100000) dateTimestampCache.clear()
+  dateTimestampCache.set(date, value)
+  return value
 }
 const trendingScore = (post: Post) => {
   const created = dateTimestamp(post.createdAt)
@@ -770,7 +811,8 @@ const matchesAdvancedSearch = (post: Post, filters: AdvancedSearchFilters) => {
   }
   return true
 }
-const hasAdvancedSearchFilters = (filters: AdvancedSearchFilters) => Object.values(filters).some(value => value.trim())
+const hasAdvancedSearchFilters = (filters: AdvancedSearchFilters) =>
+  Boolean(filters.minReplies.trim() || filters.minLikes.trim() || filters.minReposts.trim() || filters.since.trim() || filters.until.trim())
 const toLocalDateTimeInputValue = (date = new Date()) => {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -853,12 +895,31 @@ const importMergeError = (collections: Collection[]): ImportMergeError | null =>
   if (identities.some(identity => !identity)) return 'keywordIdentityMissing'
   return new Set(identities).size > 1 ? 'keywordMismatch' : null
 }
+const collectionPostLookupCache = new WeakMap<Collection, { byId: Map<string, Post>; byUrl: Map<string, Post> }>()
+const getCollectionPostLookup = (collection: Collection) => {
+  const cached = collectionPostLookupCache.get(collection)
+  if (cached) return cached
+  const byId = new Map<string, Post>()
+  const byUrl = new Map<string, Post>()
+  for (const candidate of collection.posts) {
+    if (candidate.id && !byId.has(candidate.id)) byId.set(candidate.id, candidate)
+    const url = normalizedPostUrl(candidate.postUrl)
+    if (url && !byUrl.has(url)) byUrl.set(url, candidate)
+  }
+  const lookup = { byId, byUrl }
+  collectionPostLookupCache.set(collection, lookup)
+  return lookup
+}
 const findQuotedPostInCollection = (embedded: EmbeddedPost | undefined, collection: Collection | undefined, owner: Post, fallbackUsername?: string) => {
   if (!embedded || !collection || !(sameHandle(embedded.username, owner.username) || sameHandle(embedded.username, fallbackUsername))) return undefined
+  const { byId, byUrl } = getCollectionPostLookup(collection)
   const embeddedId = embedded.id?.trim() || idFromPostUrl(embedded.postUrl || '')?.[2] || ''
+  if (embeddedId) {
+    const found = byId.get(embeddedId)
+    if (found) return found
+  }
   const embeddedUrl = normalizedPostUrl(embedded.postUrl)
-  return collection.posts.find(candidate => embeddedId && candidate.id === embeddedId)
-    || collection.posts.find(candidate => embeddedUrl && normalizedPostUrl(candidate.postUrl) === embeddedUrl)
+  return embeddedUrl ? byUrl.get(embeddedUrl) : undefined
 }
 const mediaTypeText = (media?: Media[]) => {
   if (!media?.length) return ''
@@ -1042,6 +1103,8 @@ const messages = {
     searchEmpty: { title: (query: string) => query ? `「${query}」の検索結果はありません` : '検索結果はありません', body: '別のキーワードを検索するか、検索条件を確認してください。' },
     advancedSearch: {
       title: '高度な検索',
+      filters: '対象',
+      includeReposts: 'リツイートを含める',
       engagement: 'エンゲージメント',
       minReplies: '返信の最小件数',
       minLikes: 'いいねの最小件数',
@@ -1246,6 +1309,8 @@ const messages = {
     searchEmpty: { title: (query: string) => query ? `No results for "${query}"` : 'No results', body: 'Try searching for another keyword or checking your search terms.' },
     advancedSearch: {
       title: 'Advanced search',
+      filters: 'Filters',
+      includeReposts: 'Include retweets',
       engagement: 'Engagement',
       minReplies: 'Minimum replies',
       minLikes: 'Minimum likes',
@@ -1450,7 +1515,13 @@ function App() {
   const [query, setQuery] = useState('')
   const [searchDraft, setSearchDraft] = useState('')
   const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false)
-  const [advancedFilters, setAdvancedFilters] = useState<AdvancedSearchFilters>(emptyAdvancedFilters)
+  const [advancedFilters, setAdvancedFilters] = useState<AdvancedSearchFilters>(() => ({
+    ...emptyAdvancedFilters,
+    includeReposts: load<boolean>(searchIncludeRepostsKey, false) === true
+  }))
+  useEffect(() => {
+    saveJson(searchIncludeRepostsKey, advancedFilters.includeReposts)
+  }, [advancedFilters.includeReposts])
   const [confirmingClearBookmarks, setConfirmingClearBookmarks] = useState(false)
   const [renamingCollection, setRenamingCollection] = useState<Collection | null>(null)
   const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null)
@@ -1983,9 +2054,18 @@ function App() {
     setConfirmingClearBookmarks(false)
     setToast(copy.toast.bookmarksCleared)
   }
-  const allPosts = useMemo(() => collections.flatMap(c => c.posts.map(post => ({ post, collection: c }))), [collections])
+  const totalPostCount = useMemo(() => collections.reduce((sum, c) => sum + c.posts.length, 0), [collections])
   const bookmarkIdSet = useMemo(() => new Set(bookmarks), [bookmarks])
-  const bookmarkedItems = useMemo(() => allPosts.filter(x => bookmarkIdSet.has(x.post.id)), [allPosts, bookmarkIdSet])
+  const bookmarkedItems = useMemo(() => {
+    if (!bookmarkIdSet.size) return []
+    const items: { post: Post; collection: Collection }[] = []
+    for (const collection of collections) {
+      for (const post of collection.posts) {
+        if (bookmarkIdSet.has(post.id)) items.push({ post, collection })
+      }
+    }
+    return items
+  }, [collections, bookmarkIdSet])
   const title = view === 'timeline' && active ? collectionDisplayTitle(active) : copy.titles[view as Exclude<View, 'timeline'>]
   const timelineHeader = view === 'timeline' && !!active
   const timelineHeaderTitle = timelineHeader
@@ -1998,7 +2078,7 @@ function App() {
       ? `${copy.postCount(active.posts.length, locale)} · ${numberText(active.audiences[activeAudienceType]!.length, locale)} ${copy.import.audienceUsers}`
       : collectionCountLabel(active, copy, locale)
     : undefined
-  const hasSearchableData = allPosts.length > 0
+  const hasSearchableData = totalPostCount > 0
   const searchableView = hasSearchableData && !activeAudienceType && active?.dataKind !== 'audience' && (view === 'timeline' || view === 'bookmarks')
   useEffect(() => {
     if (view === 'timeline') scrollPageTop()
@@ -2048,7 +2128,7 @@ function App() {
   useDetailScrollbarHidden(Boolean(detail))
 
   return <div className="app-shell">
-    <aside className="desktop-nav"><DrawerContent collections={collections} total={allPosts.length} currentView={view} copy={copy} locale={locale} onNav={nav} onSelect={select} activeId={active?.id} /></aside>
+    <aside className="desktop-nav"><DrawerContent collections={collections} total={totalPostCount} currentView={view} copy={copy} locale={locale} onNav={nav} onSelect={select} activeId={active?.id} /></aside>
     <main className="phone-frame">
       {view !== 'import' && <Header title={timelineHeaderTitle || copy.appName} subtitle={timelineSubtitle} profile={timelineHeader} copy={copy} searchable={searchableView} searching={searchableView && searching} query={searchDraft} onMenu={() => setDrawer(true)} onBack={() => activeAudienceType ? setActiveAudienceType(null) : nav('collections')} onSearch={() => { setSearchDraft(query); setSearching(true) }} onQuery={setSearchDraft} onSubmitSearch={() => setQuery(searchDraft.trim())} onAdvancedSearch={() => setAdvancedSearchOpen(true)} onCancel={() => { setSearching(false); setAdvancedSearchOpen(false); setQuery(''); setSearchDraft(''); setAdvancedFilters(emptyAdvancedFilters) }} />}
       {view === 'timeline' && active?.dataKind === 'audience' && <AudiencePage collection={active} copy={copy} locale={locale} />}
@@ -2063,7 +2143,7 @@ function App() {
     {detail && <div className="detail-scrim" aria-hidden="true" />}
     {detail && <PostDetail post={detail} collection={detailCollection} copy={copy} locale={locale} bookmarked={bookmarks.includes(detail.id)} onBack={closeDetail} onBookmark={toggleBookmark} onDetail={post => openDetail(post, detailCollection)} onMediaOpen={(post, index) => setMediaViewer({ post, collection: detailCollection, index })} onCopy={copyToClipboard} />}
     {advancedSearchOpen && <AdvancedSearchDialog copy={copy} filters={advancedFilters} setFilters={setAdvancedFilters} onClose={() => setAdvancedSearchOpen(false)} onSearch={() => { setQuery(searchDraft.trim()); setAdvancedSearchOpen(false) }} />}
-    {drawer && <><Scrim onClick={() => setDrawer(false)} /><aside className="drawer"><DrawerContent collections={collections} total={allPosts.length} currentView={view} copy={copy} locale={locale} onNav={nav} onSelect={select} activeId={active?.id} /></aside></>}
+    {drawer && <><Scrim onClick={() => setDrawer(false)} /><aside className="drawer"><DrawerContent collections={collections} total={totalPostCount} currentView={view} copy={copy} locale={locale} onNav={nav} onSelect={select} activeId={active?.id} /></aside></>}
     {addingPostCollection && <AddPostDialog collection={addingPostCollection} copy={copy} appLanguage={appLanguage} onSave={addManualPost} onCancel={() => setAddingPostCollection(null)} />}
     {renamingCollection && <RenameCollectionDialog copy={copy} value={renameDraft} onChange={setRenameDraft} onSave={saveRenameCollection} onCancel={() => { setRenamingCollection(null); setRenameDraft('') }} />}
     {deletingCollection && <ConfirmDialog title={copy.confirm.deleteCollectionTitle} body={copy.confirm.deleteCollectionBody(deletingCollection.title)} confirmLabel={copy.confirm.deleteAction} cancelLabel={copy.confirm.cancelAction} onConfirm={deleteCollection} onCancel={() => setDeletingCollection(null)} />}
@@ -2296,15 +2376,19 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const [sortOpen, setSortOpen] = useState(false)
   const [sortSubmenuOpen, setSortSubmenuOpen] = useState(false)
   const [tabLoading, setTabLoading] = useState(false)
+  const [readyViewKey, setReadyViewKey] = useState('')
   const [visibleCount, setVisibleCount] = useState(timelinePageSize)
   const tabTimer = useRef<number | null>(null)
+  const timelineContentRef = useRef<HTMLDivElement | null>(null)
   const deferredQuery = useDeferredValue(query)
   const parsedQuery = useMemo(() => parseSearchQuery(deferredQuery), [deferredQuery])
   const advancedActive = hasAdvancedSearchFilters(advancedFilters)
   const searchMode = deferredQuery.trim().length > 0 || advancedActive
   const hasReposts = useMemo(() => collection.posts.some(post => post.type === 'repost'), [collection.posts])
   const account = collection.type === 'account'
-  const searchablePosts = useMemo(() => collection.posts.map(post => ({ post, haystack: normalizeSearchText(postSearchText(post, collection.type)) })), [collection.posts, collection.type])
+  const searchablePosts = useMemo(() => searchMode
+    ? collection.posts.map(post => ({ post, haystack: normalizeSearchText(postSearchText(post, collection.type)) }))
+    : [], [searchMode, collection.posts, collection.type])
   const searchKey = useMemo(() => searchMode ? JSON.stringify({ query: deferredQuery.trim(), advancedFilters }) : '', [searchMode, deferredQuery, advancedFilters])
   const previousSearchKey = useRef('')
   const wasSearchMode = useRef(false)
@@ -2345,23 +2429,35 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
     }
   }, [collection.id, searchKey, searchMode])
   const posts = useMemo(() => {
-    const filtered = searchablePosts.filter(({ post, haystack }) => {
-      const matches = matchesParsedSearch(haystack, parsedQuery)
-      const typeMatch = searchMode
-        ? (tab === 'media' ? !!post.media?.length && post.type !== 'repost' : true)
-        : account
+    const source: Post[] = searchMode
+      ? searchablePosts
+          .filter(({ post, haystack }) => {
+            if (post.type === 'repost' && !advancedFilters.includeReposts) return false
+            const typeMatch = tab === 'media' ? !!post.media?.length : true
+            return typeMatch
+              && matchesParsedSearch(haystack, parsedQuery)
+              && matchesParsedSearchCommands(post, parsedQuery)
+              && (!advancedActive || matchesAdvancedSearch(post, advancedFilters))
+          })
+          .map(({ post }) => post)
+      : collection.posts.filter(post => account
           ? tab === 'replies' ? post.type === 'reply' : tab === 'reposts' ? post.type === 'repost' : tab === 'media' ? !!post.media?.length && post.type !== 'repost' : post.type !== 'reply' && post.type !== 'repost'
-          : tab === 'media' ? !!post.media?.length && post.type !== 'repost' : true
-      return matches && matchesParsedSearchCommands(post, parsedQuery) && typeMatch && (!searchMode || post.type !== 'repost') && (!advancedActive || matchesAdvancedSearch(post, advancedFilters))
+          : tab === 'media' ? !!post.media?.length && post.type !== 'repost' : true)
+
+    const useTrending = searchMode && tab === 'posts'
+    const usePopular = !searchMode && sortMode === 'popular'
+    const oldest = !searchMode && sortMode === 'oldest'
+    const keyed = source.map(post => ({
+      post,
+      ts: dateTimestamp(post.createdAt),
+      score: useTrending ? trendingScore(post) : usePopular ? popularScore(post) : 0
+    }))
+    keyed.sort((a, b) => {
+      if (useTrending || usePopular) return b.score - a.score || b.ts - a.ts
+      return oldest ? a.ts - b.ts : b.ts - a.ts
     })
-    return filtered.map(({ post }) => post).sort((a, b) => {
-      if (searchMode && tab === 'posts') return trendingScore(b) - trendingScore(a) || dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
-      if (searchMode && tab === 'replies') return dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
-      const popular = sortMode === 'popular'
-      const oldest = sortMode === 'oldest'
-      return popular ? popularScore(b) - popularScore(a) || dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt) : oldest ? dateTimestamp(a.createdAt) - dateTimestamp(b.createdAt) : dateTimestamp(b.createdAt) - dateTimestamp(a.createdAt)
-    })
-  }, [searchablePosts, parsedQuery, searchMode, advancedFilters, advancedActive, tab, sortMode, account])
+    return keyed.map(item => item.post)
+  }, [collection.posts, searchablePosts, parsedQuery, searchMode, advancedFilters, advancedActive, tab, sortMode, account])
   useEffect(() => setVisibleCount(timelinePageSize), [collection.id, searchKey, tab, sortMode, advancedActive])
   useEffect(() => {
     if (visibleCount >= posts.length) return
@@ -2381,13 +2477,67 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
   const searchTabs = [['posts', copy.searchTabs.top], ['replies', copy.searchTabs.latest], ['media', copy.searchTabs.media]]
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
   const renderedPosts = useMemo(() => visiblePosts.map(post => <PostCard key={post.id} post={post} collection={collection} copy={copy} locale={locale} avatarUrl={postAvatarSrc(collection.accountProfile, post, collection.accountProfile?.username)} fallbackDisplayName={collection.accountProfile?.displayName || collection.title} fallbackUsername={collection.accountProfile?.username} bookmarked={bookmarkSet.has(post.id)} onBookmark={onBookmark} onDetail={onDetail} onMediaOpen={(post, index) => onMediaOpen(post, collection, index)} onCopy={onCopy} />), [visiblePosts, copy, locale, collection, bookmarkSet, onBookmark, onDetail, onMediaOpen, onCopy])
+  const viewKey = `${collection.id}|${tab}|${sortMode}|${searchKey}`
+  const isTimelineLoading = tabLoading || readyViewKey !== viewKey
+  useEffect(() => {
+    let cancelled = false
+    let rafId = 0
+    let doneRafId = 0
+    const cleanups: Array<() => void> = []
+    const finish = () => {
+      if (cancelled) return
+      doneRafId = window.requestAnimationFrame(() => {
+        if (cancelled) return
+        setReadyViewKey(viewKey)
+        setTabLoading(false)
+      })
+    }
+    const timeoutId = window.setTimeout(finish, 4000)
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return
+      const container = timelineContentRef.current
+      if (!container) { finish(); return }
+      const viewportLimit = (window.innerHeight || 900) * 1.5
+      const images = [...container.querySelectorAll('img')]
+      const pending = images.filter(img => {
+        if (img.complete) return false
+        const rect = img.getBoundingClientRect()
+        return img.loading !== 'lazy' || rect.top < viewportLimit
+      })
+      if (!pending.length) {
+        window.clearTimeout(timeoutId)
+        finish()
+        return
+      }
+      let remaining = pending.length
+      const onSettled = () => {
+        remaining -= 1
+        if (remaining <= 0) {
+          window.clearTimeout(timeoutId)
+          finish()
+        }
+      }
+      for (const img of pending) {
+        img.addEventListener('load', onSettled, { once: true })
+        img.addEventListener('error', onSettled, { once: true })
+        cleanups.push(() => {
+          img.removeEventListener('load', onSettled)
+          img.removeEventListener('error', onSettled)
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+      window.cancelAnimationFrame(rafId)
+      window.cancelAnimationFrame(doneRafId)
+      cleanups.forEach(fn => fn())
+    }
+  }, [viewKey])
   const withTimelineLoading = (action: () => void) => {
     if (tabTimer.current) window.clearTimeout(tabTimer.current)
-    action()
     setTabLoading(true)
-    tabTimer.current = window.setTimeout(() => {
-      window.requestAnimationFrame(() => setTabLoading(false))
-    }, 120)
+    action()
   }
   const scrollTimelineTop = scrollPageTop
   const chooseTab = (next: TimelineTab) => {
@@ -2411,7 +2561,7 @@ function Timeline({ collection, copy, locale, query, advancedFilters, bookmarks,
       {!searchMode && sortOpen && <><button className="sort-scrim" aria-label={copy.cancel} onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }} /><div className={`sort-menu ${sortSubmenuOpen ? 'sort-menu-blocked' : ''}`} style={sortMenuPosition}><button className="selected" onClick={() => { setSortOpen(false); setSortSubmenuOpen(false) }}>{activeTabLabel}<SortCheckIcon /></button><button className={sortSubmenuOpen ? 'active-branch' : ''} onClick={() => setSortSubmenuOpen(true)}>{copy.tabs.sort}<SortNextIcon /></button></div>{sortSubmenuOpen && <div className="sort-menu sort-submenu" style={sortMenuPosition}><button className={sortMode === 'newest' ? 'selected' : ''} onClick={() => chooseSort('newest')}><IconSortDescending stroke={1.5} /> {copy.tabs.newest}<SortCheckIcon /></button><button className={sortMode === 'oldest' ? 'selected' : ''} onClick={() => chooseSort('oldest')}><IconSortAscending stroke={1.5} /> {copy.tabs.oldest}<SortCheckIcon /></button><button className={sortMode === 'popular' ? 'selected' : ''} onClick={() => chooseSort('popular')}><IconHeart stroke={2} /> {copy.tabs.popular}<SortCheckIcon /></button></div>}</>}
     </div>
     {!searchMode && !account && <div className="results-line">{copy.postCount(collection.posts.length, locale)}</div>}
-    <div className="timeline">{tabLoading ? <div className="timeline-loading"><span /></div> : <>{renderedPosts}{visibleCount < posts.length && <div className="timeline-loading more-loading"><span /></div>}{posts.length === 0 && (searchMode ? <SearchEmpty query={deferredQuery} copy={copy} /> : <div className="no-posts">{copy.noPosts}</div>)}</>}</div>
+    <div className={`timeline ${isTimelineLoading ? 'is-loading' : ''}`}>{isTimelineLoading && <div className="timeline-loading timeline-loading-overlay"><span /></div>}<div ref={timelineContentRef} className={`timeline-content ${isTimelineLoading ? 'is-loading' : ''}`}>{renderedPosts}{!isTimelineLoading && visibleCount < posts.length && <div className="timeline-loading more-loading"><span /></div>}{posts.length === 0 && (searchMode ? <SearchEmpty query={deferredQuery} copy={copy} /> : <div className="no-posts">{copy.noPosts}</div>)}</div></div>
   </section>
 }
 
@@ -2742,8 +2892,13 @@ function Bookmarks({ items, copy, locale, query, bookmarks, onBookmark, onDetail
   const deferredQuery = useDeferredValue(query)
   const parsedQuery = useMemo(() => parseSearchQuery(deferredQuery), [deferredQuery])
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks])
-  const searchableItems = useMemo(() => items.map(item => ({ ...item, haystack: normalizeSearchText(postSearchText(item.post, item.collection.type, item.collection.accountProfile?.username)) })), [items])
-  const filtered = useMemo(() => searchableItems.filter(item => matchesParsedSearch(item.haystack, parsedQuery) && matchesParsedSearchCommands(item.post, parsedQuery)), [searchableItems, parsedQuery])
+  const hasQuery = deferredQuery.trim().length > 0
+  const searchableItems = useMemo(() => hasQuery
+    ? items.map(item => ({ ...item, haystack: normalizeSearchText(postSearchText(item.post, item.collection.type, item.collection.accountProfile?.username)) }))
+    : [], [hasQuery, items])
+  const filtered = useMemo(() => hasQuery
+    ? searchableItems.filter(item => matchesParsedSearch(item.haystack, parsedQuery) && matchesParsedSearchCommands(item.post, parsedQuery))
+    : items, [hasQuery, searchableItems, items, parsedQuery])
   useEffect(() => setVisibleCount(timelinePageSize), [deferredQuery, items])
   useEffect(() => {
     if (visibleCount >= filtered.length) return
@@ -2936,7 +3091,11 @@ function LegalDialog({ title, sections, closeLabel, onClose }: { title: string; 
   return <div className={`confirm-layer ${closing ? 'modal-exiting' : ''}`} role="presentation"><button className="confirm-backdrop" aria-label={closeLabel} onClick={close} /><section className="legal-dialog" role="dialog" aria-modal="true" aria-labelledby="legal-title"><header><h2 id="legal-title">{title}</h2><button className="icon-button" onClick={close} aria-label={closeLabel}><X size={22} /></button></header><div className="legal-content">{sections.map(section => <section key={section.heading}><h3>{section.heading}</h3><p>{section.body}</p></section>)}</div><button className="primary-button" onClick={close}>{closeLabel}</button></section></div>
 }
 function InfoView({ collections, collection, copy, locale, onSelect, onAddPost, onExportCsv, onSaveSource }: { collections: Collection[]; collection: Collection; copy: Copy; locale: string; onSelect: (collectionId: string) => void; onAddPost: (collection: Collection) => void; onExportCsv: (collection: Collection) => void; onSaveSource: (collection: Collection, sourceText: string, reset?: boolean) => Promise<void> }) {
-  const dates = useMemo(() => collection.posts.map(p => p.createdAt).filter(Boolean).sort((a, b) => dateTimestamp(a) - dateTimestamp(b)), [collection.posts])
+  const dates = useMemo(() => collection.posts
+    .filter(p => !!p.createdAt)
+    .map(p => ({ createdAt: p.createdAt, ts: dateTimestamp(p.createdAt) }))
+    .sort((a, b) => a.ts - b.ts)
+    .map(item => item.createdAt), [collection.posts])
   const lazyGeneratedSource = !collection.sourceText && isLargeCollection(collection)
   const [sourceDraft, setSourceDraft] = useState(() => lazyGeneratedSource ? '' : editableSourceText(collection))
   const [sourceLoaded, setSourceLoaded] = useState(() => !lazyGeneratedSource)
@@ -3187,9 +3346,9 @@ function Scrim({ onClick }: { onClick: () => void }) {
   return <div className="scrim" role="presentation" onClick={onClick} />
 }
 function AdvancedSearchDialog({ copy, filters, setFilters, onClose, onSearch }: { copy: Copy; filters: AdvancedSearchFilters; setFilters: (filters: AdvancedSearchFilters) => void; onClose: () => void; onSearch: () => void }) {
-  const update = (key: keyof AdvancedSearchFilters, value: string) => setFilters({ ...filters, [key]: value })
+  const update = (key: 'minReplies' | 'minLikes' | 'minReposts' | 'since' | 'until', value: string) => setFilters({ ...filters, [key]: value })
   const { closing, close } = useAnimatedClose(onClose)
-  return <div className={`advanced-layer ${closing ? 'modal-exiting' : ''}`}><button className="advanced-backdrop" aria-label={copy.cancel} onClick={close} /><section className="advanced-dialog" role="dialog" aria-modal="true" aria-labelledby="advanced-title"><header className="advanced-header"><button className="icon-button" onClick={close} aria-label={copy.cancel}><X size={22} /></button><h2 id="advanced-title">{copy.advancedSearch.title}</h2><button className="advanced-search-button" onClick={onSearch}>{copy.search}</button></header><div className="advanced-content"><h3>{copy.advancedSearch.engagement}</h3><AdvancedNumberField value={filters.minReplies} onChange={v => update('minReplies', v)} placeholder={copy.advancedSearch.minReplies} help={copy.advancedSearch.exampleReplies} /><AdvancedNumberField value={filters.minLikes} onChange={v => update('minLikes', v)} placeholder={copy.advancedSearch.minLikes} help={copy.advancedSearch.exampleLikes} /><AdvancedNumberField value={filters.minReposts} onChange={v => update('minReposts', v)} placeholder={copy.advancedSearch.minReposts} help={copy.advancedSearch.exampleReposts} /><h3>{copy.advancedSearch.dates}</h3><label className="advanced-date-field"><span>{copy.advancedSearch.since}</span><input type="date" value={filters.since} onChange={e => update('since', e.target.value)} /></label><label className="advanced-date-field"><span>{copy.advancedSearch.until}</span><input type="date" value={filters.until} onChange={e => update('until', e.target.value)} /></label><button className="advanced-clear" onClick={() => setFilters(emptyAdvancedFilters)}>{copy.advancedSearch.clear}</button></div></section></div>
+  return <div className={`advanced-layer ${closing ? 'modal-exiting' : ''}`}><button className="advanced-backdrop" aria-label={copy.cancel} onClick={close} /><section className="advanced-dialog" role="dialog" aria-modal="true" aria-labelledby="advanced-title"><header className="advanced-header"><button className="icon-button" onClick={close} aria-label={copy.cancel}><X size={22} /></button><h2 id="advanced-title">{copy.advancedSearch.title}</h2><button className="advanced-search-button" onClick={onSearch}>{copy.search}</button></header><div className="advanced-content"><h3>{copy.advancedSearch.filters}</h3><label className="advanced-checkbox-field"><input type="checkbox" checked={filters.includeReposts} onChange={e => setFilters({ ...filters, includeReposts: e.target.checked })} /><span>{copy.advancedSearch.includeReposts}</span></label><h3>{copy.advancedSearch.engagement}</h3><AdvancedNumberField value={filters.minReplies} onChange={v => update('minReplies', v)} placeholder={copy.advancedSearch.minReplies} help={copy.advancedSearch.exampleReplies} /><AdvancedNumberField value={filters.minLikes} onChange={v => update('minLikes', v)} placeholder={copy.advancedSearch.minLikes} help={copy.advancedSearch.exampleLikes} /><AdvancedNumberField value={filters.minReposts} onChange={v => update('minReposts', v)} placeholder={copy.advancedSearch.minReposts} help={copy.advancedSearch.exampleReposts} /><h3>{copy.advancedSearch.dates}</h3><label className="advanced-date-field"><span>{copy.advancedSearch.since}</span><input type="date" value={filters.since} onChange={e => update('since', e.target.value)} /></label><label className="advanced-date-field"><span>{copy.advancedSearch.until}</span><input type="date" value={filters.until} onChange={e => update('until', e.target.value)} /></label><button className="advanced-clear" onClick={() => setFilters({ ...emptyAdvancedFilters, includeReposts: filters.includeReposts })}>{copy.advancedSearch.clear}</button></div></section></div>
 }
 function AdvancedNumberField({ value, onChange, placeholder, help }: { value: string; onChange: (value: string) => void; placeholder: string; help: string }) {
   return <label className="advanced-number-field"><input type="number" min="0" inputMode="numeric" value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} /><small>{help}</small></label>
