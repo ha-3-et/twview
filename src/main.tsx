@@ -8594,7 +8594,14 @@ function TwtoruFetchView({
       try {
         const next = await fetchJson<TwtoruState>("/api/state");
         setState(next);
-        if (!next.running && next.done && next.last_output && autoImport) {
+        const wasCancelled = /中止|cancel/i.test(next.status || "");
+        if (
+          !next.running &&
+          next.done &&
+          !wasCancelled &&
+          next.last_output &&
+          autoImport
+        ) {
           const importKey = `${next.last_output}|${next.logs.length}`;
           if (lastAutoImportedRef.current !== importKey) {
             lastAutoImportedRef.current = importKey;
