@@ -779,12 +779,37 @@ export async function importText(content: string | ArrayBuffer, filename: string
   const trimmed = textContent.trim()
   if (lowerFilename.endsWith('.jsonl')) {
     try {
-      const tweets = trimmed.split(/\r?\n/).filter(Boolean).map((line, index) => {
+      const records = trimmed.split(/\r?\n/).filter(Boolean).map((line, index) => {
         const parsed: unknown = JSON.parse(line)
-        if (!isObject(parsed)) throw new Error(`${index + 1}行目が投稿オブジェクトではありません。`)
+        if (!isObject(parsed)) throw new Error(`${index + 1}行目がオブジェクトではありません。`)
         return parsed
       })
-      return buildTwscrapeCollection(tweets, filename)
+      const first = records[0]
+      const looksLikeUserList = !!first && (
+        String(first._type || '').endsWith('.User') ||
+        (!!jsonString(first.username) && !('rawContent' in first) && !('text' in first) && !('retweetedTweet' in first))
+      )
+      if (looksLikeUserList) {
+        const rows: Row[] = records.map(user => ({
+          id: jsonString(user.id_str) || jsonString(user.id),
+          name: jsonString(user.displayname) || jsonString(user.name),
+          username: handle(jsonString(user.username)),
+          description: jsonString(user.rawDescription) || jsonString(user.description),
+          location: jsonString(user.location),
+          url: jsonString(user.url),
+          followers_count: user.followersCount != null ? String(user.followersCount) : '',
+          following_count: user.friendsCount != null ? String(user.friendsCount) : '',
+          tweet_count: user.statusesCount != null ? String(user.statusesCount) : '',
+          listed_count: user.listedCount != null ? String(user.listedCount) : '',
+          verified: user.verified === true || user.blue === true ? 'true' : '',
+          protected: user.protected === true ? 'true' : '',
+          created_at: jsonString(user.created) || jsonString(user.created_at),
+          profile_image_url: jsonString(user.profileImageUrl) || jsonString(user.profile_image_url),
+          profile_url: jsonString(user.url) || (jsonString(user.username) ? `https://x.com/${handle(jsonString(user.username))}` : '')
+        }))
+        return buildCollection(rows, 'JSON', filename)
+      }
+      return buildTwscrapeCollection(records, filename)
     } catch (error) {
       if (error instanceof SyntaxError) throw new Error('JSONLの形式が正しくありません。twscrapeのJSONLファイルを選択してください。')
       throw error
