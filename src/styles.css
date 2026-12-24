@@ -2269,10 +2269,14 @@ button:disabled:hover {
 .fetch-screen .fetch-actions .primary-button,
 .fetch-screen .fetch-actions .secondary-button {
   width: auto;
-  min-height: 0;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 0;
   padding: 10px 18px;
   font-size: 14px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 .fetch-log-header {
