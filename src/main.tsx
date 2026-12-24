@@ -3936,7 +3936,9 @@ function App() {
       p.trim().replaceAll("\\", "/").toLowerCase();
     void (async () => {
       try {
-        const res = await fetch(`${apiBase}/api/history`);
+        const res = await fetch(`${apiBase}/api/history`, {
+          cache: "no-store",
+        });
         if (!res.ok) return;
         const history = (await res.json()) as Array<{
           status?: string;
@@ -3964,7 +3966,8 @@ function App() {
             if (typeof item.count !== "number" && saved >= 0) continue;
           }
           const fileRes = await fetch(
-            `${apiBase}/api/output-file?path=${encodeURIComponent(item.output)}`,
+            `${apiBase}/api/output-file?path=${encodeURIComponent(item.output)}&_t=${Date.now()}`,
+            { cache: "no-store" },
           );
           if (!fileRes.ok) continue;
           const text = await fileRes.text();
@@ -8123,7 +8126,10 @@ function TwtoruFetchView({
 
   const fetchJson = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await fetch(`${apiBase}${path}`, {
+        cache: "no-store",
+        ...init,
+      });
       if (!response.ok) {
         let detail = `${response.status}`;
         try {
@@ -8186,7 +8192,8 @@ function TwtoruFetchView({
       setError("");
       try {
         const response = await fetch(
-          `${apiBase}/api/output-file?path=${encodeURIComponent(outputPath)}`,
+          `${apiBase}/api/output-file?path=${encodeURIComponent(outputPath)}&_t=${Date.now()}`,
+          { cache: "no-store" },
         );
         if (!response.ok) {
           let detail = isJa
