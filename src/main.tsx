@@ -8175,6 +8175,8 @@ function TwtoruFetchView({
     run_time?: string;
     interval_days?: number;
     last_run_at?: string;
+    last_status?: string;
+    last_message?: string;
     next_run_at?: string;
   };
   const [schedules, setSchedules] = useState<TwtoruScheduleEntry[]>([]);
@@ -9851,9 +9853,25 @@ function TwtoruFetchView({
                           : `Next: ${item.next_run_at}`
                         : "",
                       item.last_run_at
-                        ? isJa
-                          ? `前回: ${item.last_run_at}`
-                          : `Last: ${item.last_run_at}`
+                        ? (() => {
+                            const resultLabel =
+                              item.last_status === "done"
+                                ? isJa
+                                  ? "成功"
+                                  : "OK"
+                                : item.last_status === "cancelled"
+                                  ? isJa
+                                    ? "中止"
+                                    : "Cancelled"
+                                  : item.last_status === "error"
+                                    ? isJa
+                                      ? "失敗"
+                                      : "Failed"
+                                    : "";
+                            return isJa
+                              ? `前回: ${item.last_run_at}${resultLabel ? `（${resultLabel}）` : ""}`
+                              : `Last: ${item.last_run_at}${resultLabel ? ` (${resultLabel})` : ""}`;
+                          })()
                         : "",
                     ]
                       .filter(Boolean)
@@ -9880,6 +9898,11 @@ function TwtoruFetchView({
                           </span>
                         </div>
                         <small className="fetch-history-detail">{details}</small>
+                        {item.last_status === "error" && item.last_message && (
+                          <small className="fetch-history-error">
+                            {item.last_message}
+                          </small>
+                        )}
                         <div className="fetch-account-actions">
                           <button
                             type="button"
