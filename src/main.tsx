@@ -8127,8 +8127,10 @@ function TwtoruFetchView({
     end?: string;
     message?: string;
     target_collection_id?: string;
+    logs?: string[];
   };
   const [history, setHistory] = useState<TwtoruHistoryEntry[]>([]);
+  const [expandedHistoryLogId, setExpandedHistoryLogId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const importedOutputsKey = "x-archive-twtoru-imported";
   const normalizeOutputKey = (path: string) =>
@@ -8177,9 +8179,11 @@ function TwtoruFetchView({
     last_run_at?: string;
     last_status?: string;
     last_message?: string;
+    last_logs?: string[];
     next_run_at?: string;
   };
   const [schedules, setSchedules] = useState<TwtoruScheduleEntry[]>([]);
+  const [expandedScheduleLogId, setExpandedScheduleLogId] = useState<string | null>(null);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [scheduleType, setScheduleType] = useState<"interval" | "daily">("interval");
   const [scheduleIntervalValue, setScheduleIntervalValue] = useState("1");
@@ -9667,6 +9671,25 @@ function TwtoruFetchView({
                                   </button>
                                 );
                               })()}
+                            {item.id && Array.isArray(item.logs) && item.logs.length > 0 && (
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() =>
+                                  setExpandedHistoryLogId((prev) =>
+                                    prev === item.id ? null : item.id!,
+                                  )
+                                }
+                              >
+                                {expandedHistoryLogId === item.id
+                                  ? isJa
+                                    ? "ログを閉じる"
+                                    : "Hide log"
+                                  : isJa
+                                    ? "ログを表示"
+                                    : "View log"}
+                              </button>
+                            )}
                             {item.id && (
                               <button
                                 type="button"
@@ -9677,6 +9700,14 @@ function TwtoruFetchView({
                               </button>
                             )}
                           </div>
+                          {item.id &&
+                            expandedHistoryLogId === item.id &&
+                            Array.isArray(item.logs) &&
+                            item.logs.length > 0 && (
+                              <pre className="fetch-logs">
+                                {item.logs.join("\n")}
+                              </pre>
+                            )}
                         </div>
                       );
                     })}
@@ -9904,6 +9935,26 @@ function TwtoruFetchView({
                           </small>
                         )}
                         <div className="fetch-account-actions">
+                          {Array.isArray(item.last_logs) &&
+                            item.last_logs.length > 0 && (
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() =>
+                                  setExpandedScheduleLogId((prev) =>
+                                    prev === item.id ? null : item.id,
+                                  )
+                                }
+                              >
+                                {expandedScheduleLogId === item.id
+                                  ? isJa
+                                    ? "ログを閉じる"
+                                    : "Hide log"
+                                  : isJa
+                                    ? "前回のログ"
+                                    : "Last log"}
+                              </button>
+                            )}
                           <button
                             type="button"
                             className="secondary-button"
@@ -9925,6 +9976,13 @@ function TwtoruFetchView({
                             {isJa ? "削除" : "Delete"}
                           </button>
                         </div>
+                        {expandedScheduleLogId === item.id &&
+                          Array.isArray(item.last_logs) &&
+                          item.last_logs.length > 0 && (
+                            <pre className="fetch-logs">
+                              {item.last_logs.join("\n")}
+                            </pre>
+                          )}
                       </div>
                     );
                   })}
