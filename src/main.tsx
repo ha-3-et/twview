@@ -4804,6 +4804,7 @@ function InlineVideoPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [muted, setMuted] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -4882,7 +4883,10 @@ function InlineVideoPlayer({
         loop={isGif}
         preload="metadata"
         playsInline
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          setPlaying(true);
+          setHasStarted(true);
+        }}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
         onLoadedMetadata={(e) => {
@@ -4899,7 +4903,7 @@ function InlineVideoPlayer({
         </a>
       </video>
       {isGif && <span className="x-video-gif-badge">GIF</span>}
-      {!playing && (
+      {!hasStarted && (
         <button
           type="button"
           className="media-play-indicator x-video-center-play"
@@ -4923,6 +4927,10 @@ function InlineVideoPlayer({
               style={{ width: `${progress}%` }}
             />
           </div>
+          <div
+            className="x-video-progress-thumb"
+            style={{ left: `${progress}%` }}
+          />
           <input
             type="range"
             className="x-video-seek"

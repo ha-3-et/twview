@@ -1445,22 +1445,43 @@ button:disabled:hover {
 }
 .x-video-progress-wrap {
   position: relative;
-  height: 14px;
+  height: 18px;
   display: flex;
   align-items: center;
 }
 .x-video-progress-track {
   position: relative;
   width: 100%;
-  height: 3px;
+  height: 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.35);
   overflow: hidden;
+  transition: height 0.12s ease;
 }
 .x-video-progress-fill {
   height: 100%;
   background: #fff;
   border-radius: 999px;
+}
+.x-video-progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.x-video-player:hover .x-video-progress-thumb,
+.x-video-progress-wrap:focus-within .x-video-progress-thumb {
+  transform: translate(-50%, -50%) scale(1);
+}
+.x-video-progress-wrap:hover .x-video-progress-thumb,
+.x-video-progress-wrap:active .x-video-progress-thumb {
+  transform: translate(-50%, -50%) scale(1.08);
+  box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.22);
 }
 .x-video-seek {
   position: absolute;
