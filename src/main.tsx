@@ -6375,7 +6375,7 @@ function CollectionHeroLegacy({
           collection.title}
       </h1>
       {username && <p className="handle">@{username.replace(/^@/, "")}</p>}
-      {p?.bio && <p className="bio">{p.bio}</p>}
+      {p?.bio && <p className="bio">{renderPostText(p.bio)}</p>}
       {hasMeta && (
         <div className="profile-meta">
           {p?.website && (() => {
@@ -6537,7 +6537,7 @@ function CollectionHero({
           collection.title}
       </h1>
       {username && <p className="handle">@{username.replace(/^@/, "")}</p>}
-      {profile?.bio && <p className="bio">{profile.bio}</p>}
+      {profile?.bio && <p className="bio">{renderPostText(profile.bio)}</p>}
       {hasMeta && (
         <div className="profile-meta">
           {profile?.website && (() => {
