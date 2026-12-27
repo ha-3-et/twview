@@ -3874,18 +3874,31 @@ function App() {
               : {}),
             displayName:
               title?.trim() ||
-              targetCollection?.title ||
               latestProfile?.displayName ||
-              profileData.displayName,
+              profileData.displayName ||
+              targetCollection?.title,
           }
         : chosenType === "account" && usernames.size <= 1
           ? profileData
           : undefined;
     const chosenTitle =
       title?.trim() ||
-      targetCollection?.title ||
       (chosenType === "account" ? accountProfile?.displayName : "") ||
+      targetCollection?.title ||
       firstCollection.title;
+    const latestAccountDisplayName =
+      chosenType === "account" ? accountProfile?.displayName?.trim() : "";
+    const latestAccountHandle =
+      chosenType === "account" ? normalizeHandle(accountProfile?.username) : "";
+    const updatedPosts =
+      latestAccountDisplayName && latestAccountHandle
+        ? posts.map((post) =>
+            post.type !== "repost" &&
+            normalizeHandle(post.username) === latestAccountHandle
+              ? { ...post, authorName: latestAccountDisplayName }
+              : post,
+          )
+        : posts;
     const keywordIdentity = collectionKeywordIdentity(
       targetCollection || firstCollection,
     );
@@ -3900,7 +3913,7 @@ function App() {
             firstCollection.query ||
             keywordIdentity ||
             chosenTitle,
-      posts,
+      posts: updatedPosts,
       accountProfile: accountProfile
         ? { ...accountProfile, displayName: chosenTitle }
         : undefined,
