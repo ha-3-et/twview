@@ -497,11 +497,59 @@ const isHttpUrl = (value: string) => {
 const isShortTwitterUrl = (value: string) => /^https?:\/\/t\.co\//i.test(value);
 const isPostStatusUrl = (value: string) =>
   /(?:x|twitter)\.com\/[^/?#]+\/status\/\d+/i.test(value);
-const renderPostText = (text: string, urls?: string[]) => {
-  const value = displayPostText(text);
+type RenderPostTextOptions = {
+  hideTrailingShortUrls?: boolean;
+  hideStatusUrls?: boolean;
+};
+const stripHiddenPostUrls = (
+  value: string,
+  expandedUrlCount: number,
+  options?: RenderPostTextOptions,
+) => {
+  if (!options?.hideTrailingShortUrls && !options?.hideStatusUrls) return value;
+  const pattern = /https?:\/\/[^\s<>"']+/g;
+  const matches = [...value.matchAll(pattern)];
+  if (!matches.length) return value;
+  let shortUrlIndex = 0;
+  const removable = new Set<number>();
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i];
+    if (match.index === undefined) continue;
+    const { url } = cleanUrlMatch(match[0]);
+    if (isShortTwitterUrl(url)) {
+      if (options.hideTrailingShortUrls && shortUrlIndex >= expandedUrlCount) {
+        removable.add(i);
+      }
+      shortUrlIndex += 1;
+    } else if (options.hideStatusUrls && isPostStatusUrl(url)) {
+      removable.add(i);
+    }
+  }
+  let end = value.length;
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const match = matches[i];
+    if (match.index === undefined) continue;
+    const matchEnd = match.index + match[0].length;
+    if (value.slice(matchEnd, end).trim() !== "") break;
+    if (!removable.has(i)) break;
+    end = match.index;
+  }
+  if (end === value.length) return value;
+  return value.slice(0, end).replace(/\s+$/, "");
+};
+const renderPostText = (
+  text: string,
+  urls?: string[],
+  options?: RenderPostTextOptions,
+) => {
   const expandedUrls = (urls || [])
     .map((url) => url.trim())
     .filter((url) => url && !isPostStatusUrl(url));
+  const value = stripHiddenPostUrls(
+    displayPostText(text),
+    expandedUrls.length,
+    options,
+  );
   const nodes: ReactNode[] = [];
   const pattern = /https?:\/\/[^\s<>"']+/g;
   let lastIndex = 0;
@@ -516,9 +564,8 @@ const renderPostText = (text: string, urls?: string[]) => {
         ),
       );
     const { url: matchedUrl, trailing } = cleanUrlMatch(match[0]);
-    const expandedUrl = isShortTwitterUrl(matchedUrl)
-      ? expandedUrls[urlIndex]
-      : "";
+    const isShortUrl = isShortTwitterUrl(matchedUrl);
+    const expandedUrl = isShortUrl ? expandedUrls[urlIndex] : "";
     const href = expandedUrl || matchedUrl;
     nodes.push(
       <a
@@ -534,7 +581,7 @@ const renderPostText = (text: string, urls?: string[]) => {
     );
     if (trailing) nodes.push(trailing);
     lastIndex = match.index + match[0].length;
-    urlIndex += 1;
+    if (isShortUrl) urlIndex += 1;
   }
   if (lastIndex < value.length)
     nodes.push(
@@ -5101,7 +5148,12 @@ function MediaViewer({
             <ReplyToNotice username={replyingTo} locale={locale} />
           )}
           <p className="detail-post-text">
-            {renderPostText(state.post.text, state.post.urls)}
+            {renderPostText(state.post.text, state.post.urls, {
+              hideTrailingShortUrls: Boolean(
+                state.post.media?.length || state.post.quotedPost,
+              ),
+              hideStatusUrls: Boolean(state.post.quotedPost),
+            })}
           </p>
           <DetailMeta
             createdAt={state.post.createdAt}
@@ -5192,7 +5244,14 @@ function QuotedPostCard({
           {username && <span>@{username}</span>}
           {post.createdAt && <span>· {dateText(post.createdAt, locale)}</span>}
         </div>
-        {post.text && <p>{renderPostText(post.text)}</p>}
+        {post.text && (
+          <p>
+            {renderPostText(post.text, post.urls, {
+              hideTrailingShortUrls: true,
+              hideStatusUrls: Boolean(post.quotedPost || post.type === "quote"),
+            })}
+          </p>
+        )}
         <MediaGrid
           media={post.media}
           copy={copy}
@@ -5268,7 +5327,16 @@ function QuotedPostCard({
         {username && <span>@{username}</span>}
         {post.createdAt && <span>· {dateText(post.createdAt, locale)}</span>}
       </div>
-      {post.text && <p>{renderPostText(post.text)}</p>}
+      {post.text && (
+        <p>
+          {renderPostText(post.text, post.urls, {
+            hideTrailingShortUrls: Boolean(
+              post.media?.length || post.quotedPost || post.type === "quote",
+            ),
+            hideStatusUrls: Boolean(post.quotedPost || post.type === "quote"),
+          })}
+        </p>
+      )}
       {post.media?.length ? (
         <MediaGrid
           media={post.media}
@@ -5358,7 +5426,16 @@ function ReplyParentPost({
           {username && <span>@{username}</span>}
           {post.createdAt && <span>· {dateText(post.createdAt, locale)}</span>}
         </div>
-        {post.text && <p>{renderPostText(post.text)}</p>}
+        {post.text && (
+          <p>
+            {renderPostText(post.text, post.urls, {
+              hideTrailingShortUrls: Boolean(
+                post.media?.length || post.quotedPost || post.type === "quote",
+              ),
+              hideStatusUrls: Boolean(post.quotedPost || post.type === "quote"),
+            })}
+          </p>
+        )}
         {post.media?.length ? (
           <MediaGrid
             media={post.media}
@@ -7267,7 +7344,15 @@ function ArticleCard({ post }: { post: Post }) {
   );
 }
 
-function ExpandablePostText({ text, urls }: { text: string; urls?: string[] }) {
+function ExpandablePostText({
+  text,
+  urls,
+  options,
+}: {
+  text: string;
+  urls?: string[];
+  options?: RenderPostTextOptions;
+}) {
   const [expanded, setExpanded] = useState(false);
   const value = displayPostText(text);
   const lineCount = value.split(/\r?\n/).length;
@@ -7277,7 +7362,7 @@ function ExpandablePostText({ text, urls }: { text: string; urls?: string[] }) {
       <p
         className={expandable && !expanded ? "post-text-collapsed" : undefined}
       >
-        {renderPostText(text, urls)}
+        {renderPostText(text, urls, options)}
       </p>
       {expandable && !expanded && (
         <button
@@ -7423,7 +7508,16 @@ function PostCard({
           <ReplyToNotice username={replyingTo!} locale={locale} />
         )}
         {visibleText && (
-          <ExpandablePostText text={visibleText} urls={visibleUrls} />
+          <ExpandablePostText
+            text={visibleText}
+            urls={visibleUrls}
+            options={{
+              hideTrailingShortUrls: Boolean(
+                displayMedia?.length || post.quotedPost,
+              ),
+              hideStatusUrls: Boolean(post.quotedPost),
+            }}
+          />
         )}
         {visibleHashtags.length ? (
           <div className="hashtags">
@@ -12417,7 +12511,13 @@ function DetailPost({
       </div>
       {replyingTo && <ReplyToNotice username={replyingTo} locale={locale} />}
       <p className="detail-post-text">
-        {renderPostText(displayText, repost?.urls || post.urls)}
+        {renderPostText(displayText, repost?.urls || post.urls, {
+          hideTrailingShortUrls: Boolean(
+            (repost?.media?.length ? repost.media : post.media)?.length ||
+              post.quotedPost,
+          ),
+          hideStatusUrls: Boolean(post.quotedPost),
+        })}
       </p>
       {visibleHashtags.length ? (
         <div className="hashtags">
