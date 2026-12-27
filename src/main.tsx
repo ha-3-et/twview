@@ -6378,6 +6378,12 @@ function CollectionHeroLegacy({
       {p?.bio && <p className="bio">{renderPostText(p.bio)}</p>}
       {hasMeta && (
         <div className="profile-meta">
+          {p?.location && (
+            <span>
+              <IconMapPin aria-hidden="true" />
+              {p.location}
+            </span>
+          )}
           {p?.website && (() => {
             const rawUrl = p.website.trim();
             const href = /^https?:\/\//i.test(rawUrl)
@@ -6395,12 +6401,6 @@ function CollectionHeroLegacy({
               </a>
             );
           })()}
-          {p?.location && (
-            <span>
-              <IconMapPin aria-hidden="true" />
-              {p.location}
-            </span>
-          )}
           {p?.joinedAt && (
             <span>
               <IconCalendarTime aria-hidden="true" />
@@ -6540,6 +6540,12 @@ function CollectionHero({
       {profile?.bio && <p className="bio">{renderPostText(profile.bio)}</p>}
       {hasMeta && (
         <div className="profile-meta">
+          {profile?.location && (
+            <span>
+              <IconMapPin aria-hidden="true" />
+              {profile.location}
+            </span>
+          )}
           {profile?.website && (() => {
             const rawUrl = profile.website.trim();
             const href = /^https?:\/\//i.test(rawUrl)
@@ -6557,12 +6563,6 @@ function CollectionHero({
               </a>
             );
           })()}
-          {profile?.location && (
-            <span>
-              <IconMapPin aria-hidden="true" />
-              {profile.location}
-            </span>
-          )}
           {profile?.joinedAt && (
             <span>
               <IconCalendarTime aria-hidden="true" />
