@@ -6473,30 +6473,8 @@ function Timeline({
       )}
       <div className={`timeline ${isTimelineLoading ? "is-loading" : ""}`}>
         {isTimelineLoading && (
-          <div
-            className="timeline-skeleton-overlay"
-            aria-label="読み込み中"
-          >
-            <div className="timeline-skeleton-list" aria-hidden="true">
-              {[0, 1, 2, 3].map((index) => (
-                <div className="timeline-skeleton-item" key={index}>
-                  <span className="timeline-skeleton-avatar" />
-                  <div className="timeline-skeleton-body">
-                    <div className="timeline-skeleton-head">
-                      <span className="timeline-skeleton-line is-name" />
-                      <span className="timeline-skeleton-line is-handle" />
-                    </div>
-                    <span className="timeline-skeleton-line is-long" />
-                    <span
-                      className={`timeline-skeleton-line ${index % 2 === 0 ? "is-mid" : "is-short"}`}
-                    />
-                    {index === 0 && (
-                      <span className="timeline-skeleton-media" />
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="timeline-loading timeline-loading-overlay">
+            <span />
           </div>
         )}
         <div
