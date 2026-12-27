@@ -6264,7 +6264,18 @@ function Timeline({
     tab !== contentTab ||
     sortMode !== contentSortMode ||
     readyViewKey !== viewKey;
-  useBodyScrollLock(isTimelineLoading);
+  useEffect(() => {
+    if (!isTimelineLoading) return;
+    const html = document.documentElement;
+    const prevOverflow = html.style.overflow;
+    const prevOverscroll = html.style.overscrollBehavior;
+    html.style.overflow = "clip";
+    html.style.overscrollBehavior = "none";
+    return () => {
+      html.style.overflow = prevOverflow;
+      html.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [isTimelineLoading]);
   useEffect(() => {
     let cancelled = false;
     let rafId = 0;
