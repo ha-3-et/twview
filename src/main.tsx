@@ -22,6 +22,7 @@ import {
   IconDownload,
   IconHeart,
   IconLetterCase,
+  IconLink,
   IconLockFilled,
   IconMapPin,
   IconRefresh,
@@ -6377,9 +6378,23 @@ function CollectionHeroLegacy({
       {p?.bio && <p className="bio">{p.bio}</p>}
       {hasMeta && (
         <div className="profile-meta">
-          {p?.website && (
-            <span>🔗 {p.website.replace(/^https?:\/\//, "")}</span>
-          )}
+          {p?.website && (() => {
+            const rawUrl = p.website.trim();
+            const href = /^https?:\/\//i.test(rawUrl)
+              ? rawUrl
+              : `https://${rawUrl}`;
+            return (
+              <a
+                className="profile-meta-link"
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <IconLink aria-hidden="true" />
+                {rawUrl.replace(/^https?:\/\//i, "")}
+              </a>
+            );
+          })()}
           {p?.location && (
             <span>
               <IconMapPin aria-hidden="true" />
@@ -6525,9 +6540,23 @@ function CollectionHero({
       {profile?.bio && <p className="bio">{profile.bio}</p>}
       {hasMeta && (
         <div className="profile-meta">
-          {profile?.website && (
-            <span>🔗 {profile.website.replace(/^https?:\/\//, "")}</span>
-          )}
+          {profile?.website && (() => {
+            const rawUrl = profile.website.trim();
+            const href = /^https?:\/\//i.test(rawUrl)
+              ? rawUrl
+              : `https://${rawUrl}`;
+            return (
+              <a
+                className="profile-meta-link"
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <IconLink aria-hidden="true" />
+                {rawUrl.replace(/^https?:\/\//i, "")}
+              </a>
+            );
+          })()}
           {profile?.location && (
             <span>
               <IconMapPin aria-hidden="true" />

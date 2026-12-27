@@ -448,6 +448,10 @@ const buildTwscrapeCollection = (tweets: JsonObject[], filename: string): Import
   const user = isObject(firstTweet.user) ? firstTweet.user : {}
   const username = handle(jsonString(user.username))
   const displayName = jsonString(user.displayname)
+  const descriptionLinks = jsonArray(user.descriptionLinks)
+  const website = (isObject(user.link) ? jsonString(user.link.url) : '')
+    || jsonString(user.website)
+    || (descriptionLinks.length ? jsonString(descriptionLinks[0].url) : '')
   const accountProfile: Profile = {
     displayName,
     username,
@@ -455,6 +459,7 @@ const buildTwscrapeCollection = (tweets: JsonObject[], filename: string): Import
     headerImageUrl: jsonString(user.profileBannerUrl),
     bio: jsonString(user.rawDescription),
     location: jsonString(user.location),
+    website,
     joinedAt: normalizeDate(jsonString(user.created)),
     followersCount: jsonNumber(user.followersCount),
     followingCount: jsonNumber(user.friendsCount)

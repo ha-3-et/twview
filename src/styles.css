@@ -445,6 +445,22 @@ button:disabled:hover {
   vertical-align: -3px;
   margin-right: 4px;
 }
+.profile-meta-link {
+  color: #1d9bf0;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+.profile-meta-link:hover {
+  text-decoration: underline;
+}
+.profile-meta-link svg {
+  color: #536471;
+  vertical-align: 0;
+}
+:root[data-theme="dark"] .profile-meta-link svg {
+  color: #71767b;
+}
 .follow {
   margin: 12px 16px;
   display: flex;
