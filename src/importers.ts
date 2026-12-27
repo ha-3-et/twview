@@ -360,7 +360,15 @@ const xApiPost = (tweet: JsonObject, usersById: Map<string, JsonObject>, tweetsB
 const twscrapeMedia = (tweet: JsonObject): Media[] => {
   const media = isObject(tweet.media) ? tweet.media : {}
   return ['photos', 'videos', 'animated'].flatMap((key) => jsonArray(media[key]).flatMap((item) => {
-    const url = jsonString(item.url) || jsonString(item.previewUrl) || jsonString(item.preview_url)
+    const videoVariant = jsonArray(item.variants)
+      .map(variant => ({
+        url: jsonString(variant.url),
+        bitrate: jsonNumber(variant.bitrate) ?? 0,
+        contentType: jsonString(variant.contentType) || jsonString(variant.content_type)
+      }))
+      .filter(variant => variant.url && /mp4|video/i.test(variant.contentType || variant.url))
+      .sort((a, b) => b.bitrate - a.bitrate)[0]
+    const url = videoVariant?.url || jsonString(item.videoUrl) || jsonString(item.video_url) || jsonString(item.url) || jsonString(item.previewUrl) || jsonString(item.preview_url)
     if (!url) return []
     const type = key === 'photos' ? 'image' : key === 'animated' ? 'gif' : 'video'
     const posterUrl = jsonString(item.thumbnailUrl) || jsonString(item.thumbnail_url) || undefined
