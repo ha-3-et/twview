@@ -6474,11 +6474,11 @@ function Timeline({
       <div className={`timeline ${isTimelineLoading ? "is-loading" : ""}`}>
         {isTimelineLoading && (
           <div
-            className="timeline-loading timeline-loading-overlay"
+            className="timeline-skeleton-overlay"
             aria-label="読み込み中"
           >
             <div className="timeline-skeleton-list" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((index) => (
+              {[0, 1, 2, 3].map((index) => (
                 <div className="timeline-skeleton-item" key={index}>
                   <span className="timeline-skeleton-avatar" />
                   <div className="timeline-skeleton-body">

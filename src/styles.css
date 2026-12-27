@@ -695,16 +695,18 @@ button:disabled:hover {
 .timeline.is-loading {
   min-height: max(520px, calc(100vh - 280px));
 }
-.timeline-loading.timeline-loading-overlay {
+.timeline-skeleton-overlay {
   position: relative;
   z-index: 2;
   display: block;
+  width: 100%;
   min-height: inherit;
   padding: 0;
 }
 .timeline-skeleton-list {
   display: flex;
   flex-direction: column;
+  width: 100%;
 }
 .timeline-skeleton-item {
   display: flex;
