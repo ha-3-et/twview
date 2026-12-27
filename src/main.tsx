@@ -6264,6 +6264,7 @@ function Timeline({
     tab !== contentTab ||
     sortMode !== contentSortMode ||
     readyViewKey !== viewKey;
+  useBodyScrollLock(isTimelineLoading);
   useEffect(() => {
     let cancelled = false;
     let rafId = 0;
