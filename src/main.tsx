@@ -8951,6 +8951,9 @@ function TwtoruFetchView({
               );
               return;
             }
+            const followUpdatedLog = next.logs.some((line) =>
+              /\+\d+件\s*\/\s*-\d+件/.test(line),
+            );
             const info = await fetchJson<{
               exists: boolean;
               count: number;
@@ -8959,7 +8962,11 @@ function TwtoruFetchView({
             }>(
               `/api/output-info?path=${encodeURIComponent(next.last_output)}`,
             ).catch(() => null);
-            if (info?.exists && isOutputAlreadyImported(next.last_output, info.count)) {
+            if (
+              !followUpdatedLog &&
+              info?.exists &&
+              isOutputAlreadyImported(next.last_output, info.count)
+            ) {
               setImportedResultKey(importKey);
               onToast(
                 isJa
