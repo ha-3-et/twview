@@ -42,10 +42,16 @@ import {
   FileUp,
   Image,
   Languages,
+  Maximize,
   Menu,
+  Minimize,
+  Pause,
+  PictureInPicture2,
   Play,
   Search,
   Sun,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { createId } from "./id";
@@ -4776,6 +4782,209 @@ const videoMimeType = (url: string) =>
       : /\.m3u8(?:[?#].*)?$/i.test(url)
         ? "application/x-mpegURL"
         : "video/mp4";
+const formatVideoTime = (seconds: number) => {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+};
+const isGifMedia = (media: Media) =>
+  (media.type || "").toLowerCase() === "gif" ||
+  /\/tweet_video\//i.test(media.url);
+function InlineVideoPlayer({
+  media,
+  copy,
+  onError,
+}: {
+  media: Media;
+  copy: Copy;
+  onError: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+  const isGif = isGifMedia(media);
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setFullscreen(document.fullscreenElement === containerRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused || video.ended) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  };
+  const toggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const next = !video.muted;
+    video.muted = next;
+    setMuted(next);
+  };
+  const handleSeek = (value: number) => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(video.duration)) return;
+    video.currentTime = value;
+    setCurrentTime(value);
+  };
+  const togglePip = () => {
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          requestPictureInPicture?: () => Promise<unknown>;
+        })
+      | null;
+    if (!video) return;
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {});
+    } else if (typeof video.requestPictureInPicture === "function") {
+      void video.requestPictureInPicture().catch(() => {});
+    }
+  };
+  const toggleFullscreen = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else if (typeof container.requestFullscreen === "function") {
+      void container.requestFullscreen().catch(() => {});
+    }
+  };
+  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const canPip =
+    typeof document !== "undefined" &&
+    "pictureInPictureEnabled" in document &&
+    Boolean(document.pictureInPictureEnabled);
+  return (
+    <div
+      ref={containerRef}
+      className={`media-item video-media x-video-player${playing ? " is-playing" : ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        togglePlay();
+      }}
+    >
+      <video
+        ref={videoRef}
+        poster={media.posterUrl}
+        muted={muted}
+        loop={isGif}
+        preload="metadata"
+        playsInline
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d)) setDuration(d);
+        }}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
+        onError={onError}
+      >
+        <source src={media.url} type={videoMimeType(media.url)} />
+        <a href={media.url} target="_blank" rel="noreferrer">
+          {copy.detail.open}
+        </a>
+      </video>
+      {isGif && <span className="x-video-gif-badge">GIF</span>}
+      {!playing && (
+        <button
+          type="button"
+          className="media-play-indicator x-video-center-play"
+          aria-label="動画を再生"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+        >
+          <Play size={28} fill="currentColor" />
+        </button>
+      )}
+      <div
+        className="x-video-controls"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="x-video-progress-wrap">
+          <div className="x-video-progress-track">
+            <div
+              className="x-video-progress-fill"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            className="x-video-seek"
+            min={0}
+            max={duration || 0}
+            step={0.1}
+            value={Math.min(currentTime, duration || 0)}
+            aria-label="再生位置"
+            onChange={(e) => handleSeek(Number(e.target.value))}
+          />
+        </div>
+        <div className="x-video-bar">
+          <button
+            type="button"
+            className="x-video-btn"
+            onClick={togglePlay}
+            aria-label={playing ? "一時停止" : "再生"}
+          >
+            {playing ? (
+              <Pause size={18} fill="currentColor" />
+            ) : (
+              <Play size={18} fill="currentColor" />
+            )}
+          </button>
+          <div className="x-video-right">
+            {!isGif && (
+              <span className="x-video-time">
+                {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
+              </span>
+            )}
+            <button
+              type="button"
+              className="x-video-btn"
+              onClick={toggleMute}
+              aria-label={muted ? "ミュート解除" : "ミュート"}
+            >
+              {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            </button>
+            {canPip && (
+              <button
+                type="button"
+                className="x-video-btn"
+                onClick={togglePip}
+                aria-label="ピクチャー イン ピクチャー"
+              >
+                <PictureInPicture2 size={17} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="x-video-btn"
+              onClick={toggleFullscreen}
+              aria-label={fullscreen ? "全画面解除" : "全画面"}
+            >
+              {fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 function MediaItem({
   media,
   copy,
@@ -4841,50 +5050,13 @@ function MediaItem({
       </a>
     );
   }
-  if (isVideoMedia(media) && onMediaOpen)
-    return (
-      <button
-        type="button"
-        className="media-item media-open-button video-media video-preview-button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onMediaOpen(index);
-        }}
-      >
-        {media.posterUrl ? (
-          <img
-            src={media.posterUrl}
-            alt={media.altText || copy.mediaAlt}
-            loading="lazy"
-            decoding="async"
-          />
-        ) : (
-          <span className="video-preview-empty" />
-        )}
-        <span className="media-play-indicator" aria-hidden="true">
-          <Play size={28} fill="currentColor" />
-        </span>
-      </button>
-    );
   if (isVideoMedia(media))
     return (
-      <span
-        className="media-item video-media"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <video
-          poster={media.posterUrl}
-          controls
-          preload="metadata"
-          playsInline
-          onError={() => setVideoFailed(true)}
-        >
-          <source src={media.url} type={videoMimeType(media.url)} />
-          <a href={media.url} target="_blank" rel="noreferrer">
-            {copy.detail.open}
-          </a>
-        </video>
-      </span>
+      <InlineVideoPlayer
+        media={media}
+        copy={copy}
+        onError={() => setVideoFailed(true)}
+      />
     );
   if (imageFailed && onMediaOpen)
     return (
