@@ -34,6 +34,7 @@ import {
   Bookmark,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy as CopyIcon,
   Ellipsis,
@@ -4790,19 +4791,115 @@ function MediaGrid({
   postUrl?: string;
   onMediaOpen?: (index: number) => void;
 }) {
-  const items = displayMediaItems(media);
+  const items = displayMediaItems(media).slice(0, 4);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(items.length > 1);
+  const updateNav = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    setCanPrev(track.scrollLeft > 4);
+    setCanNext(track.scrollLeft + track.clientWidth < track.scrollWidth - 4);
+  }, []);
+  useEffect(() => {
+    if (items.length <= 1) return;
+    updateNav();
+  }, [items.length, updateNav]);
+  if (items.length <= 1) {
+    return (
+      <div className={`media-grid ${className}`.trim()}>
+        {items.map((m, i) => (
+          <MediaItem
+            key={`${m.url}-${i}`}
+            media={m}
+            copy={copy}
+            index={i}
+            postUrl={postUrl}
+            onMediaOpen={onMediaOpen}
+          />
+        ))}
+      </div>
+    );
+  }
+  const scrollStep = (direction: -1 | 1) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const slides = Array.from(track.children) as HTMLElement[];
+    if (!slides.length) return;
+    const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+    const targetForIndex = (index: number) => {
+      if (index <= 0) return 0;
+      if (index >= slides.length - 1) return maxScroll;
+      const slide = slides[index];
+      const centered =
+        slide.offsetLeft - (track.clientWidth - slide.offsetWidth) / 2;
+      return Math.max(0, Math.min(maxScroll, centered));
+    };
+    let currentIndex = 0;
+    let bestDistance = Infinity;
+    for (let index = 0; index < slides.length; index += 1) {
+      const distance = Math.abs(targetForIndex(index) - track.scrollLeft);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        currentIndex = index;
+      }
+    }
+    const nextIndex = Math.max(
+      0,
+      Math.min(slides.length - 1, currentIndex + direction),
+    );
+    track.scrollTo({
+      left: targetForIndex(nextIndex),
+      behavior: "smooth",
+    });
+  };
   return (
-    <div className={`media-grid ${className}`.trim()}>
-      {items.slice(0, 4).map((m, i) => (
-        <MediaItem
-          key={`${m.url}-${i}`}
-          media={m}
-          copy={copy}
-          index={i}
-          postUrl={postUrl}
-          onMediaOpen={onMediaOpen}
-        />
-      ))}
+    <div
+      className={`media-carousel ${className}`.trim()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div
+        ref={trackRef}
+        className="media-carousel-track"
+        onScroll={updateNav}
+      >
+        {items.map((m, i) => (
+          <MediaItem
+            key={`${m.url}-${i}`}
+            media={m}
+            copy={copy}
+            index={i}
+            postUrl={postUrl}
+            onMediaOpen={onMediaOpen}
+          />
+        ))}
+      </div>
+      {canPrev && (
+        <button
+          type="button"
+          className="media-carousel-nav prev"
+          aria-label="前の画像"
+          onClick={(e) => {
+            e.stopPropagation();
+            scrollStep(-1);
+          }}
+        >
+          <ChevronLeft size={20} />
+        </button>
+      )}
+      {canNext && (
+        <button
+          type="button"
+          className="media-carousel-nav next"
+          aria-label="次の画像"
+          onClick={(e) => {
+            e.stopPropagation();
+            scrollStep(1);
+          }}
+        >
+          <ChevronRight size={20} />
+        </button>
+      )}
     </div>
   );
 }
