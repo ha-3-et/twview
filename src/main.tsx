@@ -827,13 +827,25 @@ const relatedPostAvatarUrl = (
   post: Post,
   avatarUrl?: string,
   fallbackUsername?: string,
-) =>
-  parent &&
-  avatarUrl &&
-  (sameHandle(parent.username, post.username) ||
-    sameHandle(parent.username, fallbackUsername))
-    ? avatarUrl
-    : undefined;
+  effectiveAvatarUrl?: string,
+  effectiveUsername?: string,
+) => {
+  if (!parent) return undefined;
+  if (parent.authorAvatarUrl) return parent.authorAvatarUrl;
+  if (
+    effectiveAvatarUrl &&
+    effectiveUsername &&
+    sameHandle(parent.username, effectiveUsername)
+  )
+    return effectiveAvatarUrl;
+  if (
+    avatarUrl &&
+    (sameHandle(parent.username, post.username) ||
+      sameHandle(parent.username, fallbackUsername))
+  )
+    return avatarUrl;
+  return undefined;
+};
 const replyTargetUsername = (post: Post) => {
   if (post.repliedPost) return "";
   const explicit =
@@ -3357,6 +3369,7 @@ function App() {
     targetCollectionId?: string,
     audienceType?: AudienceType,
     audienceOwner?: string,
+    options?: { stayOnView?: boolean },
   ) => {
     const indexedFiles = files
       .map((file, index) => ({ file, index }))
@@ -3566,9 +3579,11 @@ function App() {
             )
             .filter((collection) => !relatedIds.has(collection.id)),
         );
-        setActiveId(accountCollection.id);
-        setView("timeline");
-        scrollPageTop();
+        if (!options?.stayOnView) {
+          setActiveId(accountCollection.id);
+          setView("timeline");
+          scrollPageTop();
+        }
         const totalUsers = importedTypes.reduce(
           (sum, type) => sum + (nextAudiences[type]?.length || 0),
           0,
@@ -3705,9 +3720,11 @@ function App() {
             )
           : [collection, ...prev],
       );
-      setActiveId(collection.id);
-      setView("timeline");
-      scrollPageTop();
+      if (!options?.stayOnView) {
+        setActiveId(collection.id);
+        setView("timeline");
+        scrollPageTop();
+      }
       const warnings =
         latestImport.index >= 0
           ? results[latestImport.index].warnings.length
@@ -4006,9 +4023,11 @@ function App() {
           )
         : [collection, ...prev],
     );
-    setActiveId(collection.id);
-    setView("timeline");
-    scrollPageTop();
+    if (!options?.stayOnView) {
+      setActiveId(collection.id);
+      setView("timeline");
+      scrollPageTop();
+    }
     const warnings = results.reduce(
       (total, result) => total + result.warnings.length,
       0,
@@ -4132,6 +4151,7 @@ function App() {
               target.id,
               item.relation === "followers" ? "followers" : "following",
               owner,
+              { stayOnView: true },
             );
           } else if (item.mode === "search") {
             await beginImport(
@@ -4139,13 +4159,25 @@ function App() {
               target.type,
               (item.query || "").trim() || undefined,
               target.id,
+              undefined,
+              undefined,
+              { stayOnView: true },
             );
           } else {
-            await beginImport([file], target.type, undefined, target.id);
+            await beginImport(
+              [file],
+              target.type,
+              undefined,
+              target.id,
+              undefined,
+              undefined,
+              { stayOnView: true },
+            );
           }
           imported[key] =
             typeof item.count === "number" ? item.count : lineCount;
           saveJson(importedOutputsKey, imported);
+          window.dispatchEvent(new CustomEvent("twview-twtoru-imported"));
         }
       } catch {
         // twtoru not running — ignore silently
@@ -5415,7 +5447,7 @@ function QuotedPostCard({
             }}
           >
             <img
-              src={profileIconSrc(avatarUrl)}
+              src={profileIconSrc(avatarUrl || post.authorAvatarUrl)}
               alt=""
               onError={(e) => useDefaultProfileIcon(e.currentTarget)}
             />
@@ -5498,7 +5530,7 @@ function QuotedPostCard({
           }}
         >
           <img
-            src={profileIconSrc(avatarUrl)}
+            src={profileIconSrc(avatarUrl || post.authorAvatarUrl)}
             alt=""
             onError={(e) => useDefaultProfileIcon(e.currentTarget)}
           />
@@ -5595,7 +5627,7 @@ function ReplyParentPost({
         }}
       >
         <img
-          src={profileIconSrc(avatarUrl)}
+          src={profileIconSrc(avatarUrl || post.authorAvatarUrl)}
           alt=""
           onError={(e) => useDefaultProfileIcon(e.currentTarget)}
         />
@@ -7628,6 +7660,8 @@ function PostCard({
     post,
     avatarUrl,
     fallbackUsername,
+    displayAvatarUrl,
+    username,
   );
   const quotedLinkedPost = findQuotedPostInCollection(
     post.quotedPost,
@@ -8322,6 +8356,7 @@ function TwtoruFetchView({
     targetCollectionId?: string,
     audienceType?: AudienceType,
     audienceOwner?: string,
+    options?: { stayOnView?: boolean },
   ) => Promise<void>;
   onToast: (message: string) => void;
 }) {
@@ -8466,6 +8501,14 @@ function TwtoruFetchView({
   const [importedOutputs, setImportedOutputs] = useState<
     Record<string, number>
   >(() => load<Record<string, number>>(importedOutputsKey, {}));
+  useEffect(() => {
+    const syncImported = () => {
+      setImportedOutputs(load<Record<string, number>>(importedOutputsKey, {}));
+    };
+    window.addEventListener("twview-twtoru-imported", syncImported);
+    return () =>
+      window.removeEventListener("twview-twtoru-imported", syncImported);
+  }, []);
   const markOutputImported = useCallback(
     (outputPath: string, count?: number) => {
       const key = normalizeOutputKey(outputPath);
@@ -8597,6 +8640,7 @@ function TwtoruFetchView({
         relation: RelationType;
         count?: number;
         targetCollectionId?: string;
+        stayOnView?: boolean;
       },
     ): Promise<boolean> => {
       if (!outputPath) return false;
@@ -8643,6 +8687,7 @@ function TwtoruFetchView({
             effectiveTargetId || undefined,
             resolved.relation,
             owner,
+            meta?.stayOnView ? { stayOnView: true } : undefined,
           );
         } else if (resolved.mode === "search") {
           await onImport(
@@ -8650,6 +8695,9 @@ function TwtoruFetchView({
             chosenTarget?.type || "keyword",
             resolved.value.trim() || undefined,
             effectiveTargetId || undefined,
+            undefined,
+            undefined,
+            meta?.stayOnView ? { stayOnView: true } : undefined,
           );
         } else {
           await onImport(
@@ -8657,6 +8705,9 @@ function TwtoruFetchView({
             chosenTarget?.type || "account",
             undefined,
             effectiveTargetId || undefined,
+            undefined,
+            undefined,
+            meta?.stayOnView ? { stayOnView: true } : undefined,
           );
         }
         markOutputImported(
@@ -8874,6 +8925,7 @@ function TwtoruFetchView({
       relation: pending.relation === "followers" ? "followers" : "following",
       count: pending.count,
       targetCollectionId: pending.target_collection_id,
+      stayOnView: true,
     });
   }, [
     connected,
@@ -8975,10 +9027,14 @@ function TwtoruFetchView({
               );
               return;
             }
-            void importFromOutput(
-              next.last_output,
-              pendingMetaRef.current || undefined,
-            ).then((ok) => {
+            void importFromOutput(next.last_output, {
+              ...(pendingMetaRef.current || {
+                mode: inferMetaFromOutputPath(next.last_output).mode,
+                value: inferMetaFromOutputPath(next.last_output).value,
+                relation: inferMetaFromOutputPath(next.last_output).relation,
+              }),
+              stayOnView: true,
+            }).then((ok) => {
               if (ok) setImportedResultKey(importKey);
             });
           }
@@ -10347,6 +10403,7 @@ function ImportViewLegacy({
     targetCollectionId?: string,
     audienceType?: AudienceType,
     audienceOwner?: string,
+    options?: { stayOnView?: boolean },
   ) => Promise<void>;
   onBack?: () => void;
   onMenu?: () => void;
@@ -10682,6 +10739,7 @@ function ImportView({
     targetCollectionId?: string,
     audienceType?: AudienceType,
     audienceOwner?: string,
+    options?: { stayOnView?: boolean },
   ) => Promise<void>;
   onBack?: () => void;
   onMenu?: () => void;
@@ -12653,6 +12711,8 @@ function DetailPost({
     post,
     avatarUrl,
     fallbackUsername,
+    displayAvatarUrl,
+    username,
   );
   const quotedLinkedPost = findQuotedPostInCollection(
     post.quotedPost,
