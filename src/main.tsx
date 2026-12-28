@@ -6418,7 +6418,7 @@ function Timeline({
         setTabLoading(false);
       });
     };
-    const timeoutId = window.setTimeout(finish, 4000);
+    const timeoutId = window.setTimeout(finish, 800);
     rafId = window.requestAnimationFrame(() => {
       if (cancelled) return;
       const container = timelineContentRef.current;
@@ -6426,12 +6426,18 @@ function Timeline({
         finish();
         return;
       }
-      const viewportLimit = (window.innerHeight || 900) * 1.5;
+      const viewportHeight = (window.innerHeight || 900) * 1.25;
+      const viewportWidth = window.innerWidth || 1280;
       const images = [...container.querySelectorAll("img")];
       const pending = images.filter((img) => {
         if (img.complete) return false;
         const rect = img.getBoundingClientRect();
-        return img.loading !== "lazy" || rect.top < viewportLimit;
+        const inViewport =
+          rect.top < viewportHeight &&
+          rect.bottom > 0 &&
+          rect.left < viewportWidth &&
+          rect.right > 0;
+        return img.loading !== "lazy" ? rect.top < viewportHeight : inViewport;
       });
       if (!pending.length) {
         window.clearTimeout(timeoutId);
