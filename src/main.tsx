@@ -4142,6 +4142,13 @@ function App() {
     const apiBase = "http://127.0.0.1:8092";
     const importedOutputsKey = "x-archive-twtoru-imported";
     const importedHistoryIdsKey = "x-archive-twtoru-imported-ids";
+    const syncVersionKey = "x-archive-twtoru-sync-version";
+    if (load<number>(syncVersionKey, 0) < 3) {
+      saveJson(importedOutputsKey, {});
+      saveJson(importedHistoryIdsKey, []);
+      saveJson(syncVersionKey, 3);
+      window.dispatchEvent(new CustomEvent("twview-twtoru-imported"));
+    }
     const normalizeKey = (p: string) =>
       p.trim().replaceAll("\\", "/").toLowerCase();
     const hasFollowDelta = (logs?: string[]) =>
@@ -4178,25 +4185,48 @@ function App() {
           if (seenOutputs.has(key)) continue;
           seenOutputs.add(key);
           const normalizedQuery = normalizeHandle(item.query);
-          const target = item.target_collection_id
-            ? collections.find((c) => c.id === item.target_collection_id)
-            : (item.mode === "account" || item.mode === "follow") &&
-                normalizedQuery
-              ? collections.find(
+          const currentCollections = collectionsRef.current;
+          const targetById = item.target_collection_id
+            ? currentCollections.find(
+                (c) => c.id === item.target_collection_id,
+              )
+            : undefined;
+          const target =
+            targetById ||
+            ((item.mode === "account" || item.mode === "follow") &&
+            normalizedQuery
+              ? currentCollections.find(
                   (c) =>
                     c.type === "account" &&
                     c.dataKind !== "audience" &&
                     normalizeHandle(c.accountProfile?.username || c.query) ===
                       normalizedQuery,
                 )
-              : undefined;
+              : undefined);
           if (!target) continue;
           const entryId = item.id || "";
           const followChanged =
             item.mode === "follow" &&
             hasFollowDelta(item.logs) &&
             (!entryId || !importedIds.has(entryId));
-          if (!followChanged && key in imported) {
+          const followCountMismatch =
+            item.mode === "follow" &&
+            typeof item.count === "number" &&
+            (item.relation === "followers"
+              ? target.audiences?.followers?.length !== item.count ||
+                target.accountProfile?.followersCount !== item.count
+              : target.audiences?.following?.length !== item.count ||
+                target.accountProfile?.followingCount !== item.count);
+          const postsCountShort =
+            item.mode === "account" &&
+            typeof item.count === "number" &&
+            target.posts.length < item.count;
+          if (
+            !followChanged &&
+            !followCountMismatch &&
+            !postsCountShort &&
+            key in imported
+          ) {
             const saved = imported[key];
             if (
               typeof item.count === "number" &&
@@ -9101,9 +9131,12 @@ function TwtoruFetchView({
       if (seenOutputs.has(key)) return false;
       seenOutputs.add(key);
       const normalizedQuery = normalizeHandle(item.query);
-      const matchedTarget = item.target_collection_id
+      const targetById = item.target_collection_id
         ? existingCollections.find((c) => c.id === item.target_collection_id)
-        : (item.mode === "account" || item.mode === "follow") && normalizedQuery
+        : undefined;
+      const matchedTarget =
+        targetById ||
+        ((item.mode === "account" || item.mode === "follow") && normalizedQuery
           ? existingCollections.find(
               (c) =>
                 c.type === "account" &&
@@ -9111,7 +9144,7 @@ function TwtoruFetchView({
                 normalizeHandle(c.accountProfile?.username || c.query) ===
                   normalizedQuery,
             )
-          : undefined;
+          : undefined);
       if (!matchedTarget) return false;
       pendingTargetId = matchedTarget.id;
       const entryKey = item.id || key;
@@ -9123,17 +9156,21 @@ function TwtoruFetchView({
           /\+[1-9]\d*件\s*\/\s*-\d+件|\+\d+件\s*\/\s*-[1-9]\d*件/.test(line),
         ) &&
         (!item.id || !importedIds.has(item.id));
-      if (followChanged) return true;
+      const followCountMismatch =
+        item.mode === "follow" &&
+        typeof item.count === "number" &&
+        (item.relation === "followers"
+          ? matchedTarget.audiences?.followers?.length !== item.count ||
+            matchedTarget.accountProfile?.followersCount !== item.count
+          : matchedTarget.audiences?.following?.length !== item.count ||
+            matchedTarget.accountProfile?.followingCount !== item.count);
+      if (followChanged || followCountMismatch) return true;
       return !isOutputAlreadyImported(item.output, item.count);
     });
     if (!pending?.output) return;
     attemptedAutoImportIdsRef.current.add(
       pending.id || normalizeOutputKey(pending.output),
     );
-    if (pending.id) {
-      importedIds.add(pending.id);
-      saveJson("x-archive-twtoru-imported-ids", [...importedIds].slice(-100));
-    }
     void importFromOutput(pending.output, {
       mode:
         pending.mode === "search"
@@ -9146,6 +9183,14 @@ function TwtoruFetchView({
       count: pending.count,
       targetCollectionId: pendingTargetId || pending.target_collection_id,
       stayOnView: true,
+    }).then((ok) => {
+      if (ok && pending.id) {
+        importedIds.add(pending.id);
+        saveJson(
+          "x-archive-twtoru-imported-ids",
+          [...importedIds].slice(-100),
+        );
+      }
     });
   }, [
     connected,
