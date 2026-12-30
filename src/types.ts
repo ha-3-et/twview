@@ -20,7 +20,7 @@ export type Post = {
 export type Profile = {
   displayName?: string; username?: string; avatarUrl?: string; avatarUrlCapturedAt?: number
   avatarUrlFallbacks?: Array<string | { url: string; capturedAt: number }>; customAvatarUrl?: string; headerImageUrl?: string; bio?: string
-  location?: string; website?: string; joinedAt?: string; followersCount?: number; followingCount?: number
+  location?: string; website?: string; joinedAt?: string; followersCount?: number; followingCount?: number; followersUpdatedAt?: number; followingUpdatedAt?: number
 }
 export type AudienceUser = {
   id: string; name: string; username: string; bio?: string; location?: string; url?: string

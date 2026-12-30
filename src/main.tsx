@@ -2798,6 +2798,9 @@ function App() {
   const [collections, setCollections] = useState<Collection[]>(() =>
     load(collectionsKey, []),
   );
+  const collectionsRef = useRef(collections);
+  collectionsRef.current = collections;
+  const importQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [collectionsStorageReady, setCollectionsStorageReady] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(() =>
     load<string | null>("x-archive-active", null),
@@ -2864,7 +2867,10 @@ function App() {
     void loadCollectionsFromDatabase()
       .then((stored) => {
         if (cancelled) return;
-        if (stored) setCollections(stored);
+        if (stored) {
+          collectionsRef.current = stored;
+          setCollections(stored);
+        }
         setCollectionsStorageReady(true);
       })
       .catch(() => {
@@ -3363,7 +3369,7 @@ function App() {
     infoCollectionId,
     view,
   ]);
-  const beginImport = async (
+  const runBeginImport = async (
     files: File[],
     choice?: CollectionType,
     title?: string,
@@ -3457,7 +3463,8 @@ function App() {
             index,
           });
       });
-      const savedAccountAudienceUsers = collections
+      const currentCollections = collectionsRef.current;
+      const savedAccountAudienceUsers = currentCollections
         .filter(
           (collection) =>
             collection.dataKind !== "audience" &&
@@ -3472,7 +3479,7 @@ function App() {
             ),
           ),
         );
-      const savedStandaloneAudienceUsers = collections
+      const savedStandaloneAudienceUsers = currentCollections
         .filter(
           (collection) =>
             collection.dataKind === "audience" &&
@@ -3492,7 +3499,7 @@ function App() {
         ...savedStandaloneAudienceUsers,
       ];
       const selectedTarget = targetCollectionId
-        ? collections.find((collection) => collection.id === targetCollectionId)
+        ? currentCollections.find((collection) => collection.id === targetCollectionId)
         : undefined;
       if (targetCollectionId && !selectedTarget)
         throw new Error(copy.import.targetMissing);
@@ -3522,7 +3529,7 @@ function App() {
         const importedTypes = [...latestAudienceByType.keys()];
         if (!importedTypes.length)
           throw new Error(copy.import.audienceTypeMissing);
-        const relatedLists = collections.filter(
+        const relatedLists = currentCollections.filter(
           (collection) =>
             collection.dataKind === "audience" &&
             collection.audienceOwner?.replace(/^@/, "").toLocaleLowerCase() ===
@@ -3554,13 +3561,20 @@ function App() {
             ...importedHistory,
           );
         }
+        const nowTs = Date.now();
         const updatedProfile = {
           ...(accountCollection.accountProfile || {}),
           ...(latestAudienceByType.has("following")
-            ? { followingCount: nextAudiences.following?.length || 0 }
+            ? {
+                followingCount: nextAudiences.following?.length || 0,
+                followingUpdatedAt: nowTs,
+              }
             : {}),
           ...(latestAudienceByType.has("followers")
-            ? { followersCount: nextAudiences.followers?.length || 0 }
+            ? {
+                followersCount: nextAudiences.followers?.length || 0,
+                followersUpdatedAt: nowTs,
+              }
             : {}),
         };
         const updatedAccount = {
@@ -3571,15 +3585,15 @@ function App() {
         const relatedIds = new Set(
           relatedLists.map((collection) => collection.id),
         );
-        setCollections((prev) =>
-          prev
-            .map((collection) =>
-              collection.id === accountCollection.id
-                ? updatedAccount
-                : collection,
-            )
-            .filter((collection) => !relatedIds.has(collection.id)),
-        );
+        const nextCollections = currentCollections
+          .map((collection) =>
+            collection.id === accountCollection.id
+              ? updatedAccount
+              : collection,
+          )
+          .filter((collection) => !relatedIds.has(collection.id));
+        collectionsRef.current = nextCollections;
+        setCollections(nextCollections);
         if (!options?.stayOnView) {
           setActiveId(accountCollection.id);
           setView("timeline");
@@ -3610,13 +3624,14 @@ function App() {
             (_, index) => importedCollections[index].audienceType === type,
           );
           if (!groupFiles.length) continue;
-          await beginImport(
+          await runBeginImport(
             groupFiles,
             "account",
             undefined,
             undefined,
             type,
             chosenAudienceOwner,
+            options,
           );
         }
         return;
@@ -3648,7 +3663,9 @@ function App() {
       const mergeError = importMergeError(prepared);
       if (mergeError) throw new Error(copy.import[mergeError]);
       const targetCollection = targetCollectionId
-        ? collections.find((collection) => collection.id === targetCollectionId)
+        ? collectionsRef.current.find(
+            (collection) => collection.id === targetCollectionId,
+          )
         : undefined;
       if (targetCollectionId && !targetCollection)
         throw new Error(copy.import.targetMissing);
@@ -3714,13 +3731,13 @@ function App() {
           ? await latestImport.file.text()
           : collectionToAudienceCsv(collectionBase);
       const collection = collectionWithStoredSource(collectionBase, sourceText);
-      setCollections((prev) =>
-        targetCollection
-          ? prev.map((item) =>
-              item.id === targetCollection.id ? collection : item,
-            )
-          : [collection, ...prev],
-      );
+      const nextCollections = targetCollection
+        ? collectionsRef.current.map((item) =>
+            item.id === targetCollection.id ? collection : item,
+          )
+        : [collection, ...collectionsRef.current];
+      collectionsRef.current = nextCollections;
+      setCollections(nextCollections);
       if (!options?.stayOnView) {
         setActiveId(collection.id);
         setView("timeline");
@@ -3741,7 +3758,9 @@ function App() {
       throw new Error("読み込むファイルを選択してください。");
     const chosenType = choice ?? firstCollection.type;
     const targetCollection = targetCollectionId
-      ? collections.find((collection) => collection.id === targetCollectionId)
+      ? collectionsRef.current.find(
+          (collection) => collection.id === targetCollectionId,
+        )
       : undefined;
     if (targetCollectionId && !targetCollection)
       throw new Error(copy.import.targetMissing);
@@ -3917,14 +3936,33 @@ function App() {
       .filter((profile): profile is Profile => !!profile)
       .at(-1);
     const profileBase = baseProfile || latestProfile;
+    const latestPostTs = posts[0] ? dateTimestamp(posts[0].createdAt) : 0;
+    const filteredLatestProfile = latestProfile
+      ? (Object.fromEntries(
+          Object.entries(latestProfile).filter(([key, value]) => {
+            if (value === undefined || value === "") return false;
+            if (
+              key === "followingCount" &&
+              targetCollection?.audiences?.following &&
+              profileBase?.followingUpdatedAt &&
+              latestPostTs <= profileBase.followingUpdatedAt
+            )
+              return false;
+            if (
+              key === "followersCount" &&
+              targetCollection?.audiences?.followers &&
+              profileBase?.followersUpdatedAt &&
+              latestPostTs <= profileBase.followersUpdatedAt
+            )
+              return false;
+            return true;
+          }),
+        ) as Profile)
+      : {};
     const profileData = profileBase
       ? {
           ...profileBase,
-          ...(Object.fromEntries(
-            Object.entries(latestProfile || {}).filter(
-              ([, value]) => value !== undefined && value !== "",
-            ),
-          ) as Profile),
+          ...filteredLatestProfile,
         }
       : undefined;
     const profileImages = latestAvatarCandidates(profileData?.username);
@@ -4017,13 +4055,13 @@ function App() {
         ? await orderedFiles[0].text()
         : collectionToXporterCsv(collectionBase);
     const collection = collectionWithStoredSource(collectionBase, sourceText);
-    setCollections((prev) =>
-      targetCollection
-        ? prev.map((item) =>
-            item.id === targetCollection.id ? collection : item,
-          )
-        : [collection, ...prev],
-    );
+    const nextCollections = targetCollection
+      ? collectionsRef.current.map((item) =>
+          item.id === targetCollection.id ? collection : item,
+        )
+      : [collection, ...collectionsRef.current];
+    collectionsRef.current = nextCollections;
+    setCollections(nextCollections);
     if (!options?.stayOnView) {
       setActiveId(collection.id);
       setView("timeline");
@@ -4034,6 +4072,13 @@ function App() {
       0,
     );
     setToast(copy.toast.importDone(collection.posts.length, warnings, locale));
+  };
+  const beginImport = (
+    ...args: Parameters<typeof runBeginImport>
+  ): Promise<void> => {
+    const queued = importQueueRef.current.then(() => runBeginImport(...args));
+    importQueueRef.current = queued.catch(() => {});
+    return queued;
   };
   const removeSourceFromCollection = (
     target: Collection,
