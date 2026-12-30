@@ -4096,8 +4096,14 @@ function App() {
     twtoruAutoSyncedRef.current = true;
     const apiBase = "http://127.0.0.1:8092";
     const importedOutputsKey = "x-archive-twtoru-imported";
+    const importedHistoryIdsKey = "x-archive-twtoru-imported-ids";
     const normalizeKey = (p: string) =>
       p.trim().replaceAll("\\", "/").toLowerCase();
+    const hasFollowDelta = (logs?: string[]) =>
+      Array.isArray(logs) &&
+      logs.some((line) =>
+        /\+[1-9]\d*件\s*\/\s*-\d+件|\+\d+件\s*\/\s*-[1-9]\d*件/.test(line),
+      );
     void (async () => {
       try {
         const res = await fetch(`${apiBase}/api/history`, {
@@ -4105,30 +4111,53 @@ function App() {
         });
         if (!res.ok) return;
         const history = (await res.json()) as Array<{
+          id?: string;
           status?: string;
           mode?: string;
           relation?: string;
           query?: string;
           output?: string;
           count?: number;
+          logs?: string[];
           target_collection_id?: string;
         }>;
         if (!Array.isArray(history) || !history.length) return;
         const imported = load<Record<string, number>>(importedOutputsKey, {});
+        const importedIds = new Set(
+          load<string[]>(importedHistoryIdsKey, []),
+        );
         const seenOutputs = new Set<string>();
         for (const item of history) {
-          if (item.status !== "done" || !item.output || !item.target_collection_id)
-            continue;
+          if (item.status !== "done" || !item.output) continue;
           const key = normalizeKey(item.output);
           if (seenOutputs.has(key)) continue;
           seenOutputs.add(key);
-          const target = collections.find(
-            (c) => c.id === item.target_collection_id,
-          );
+          const normalizedQuery = normalizeHandle(item.query);
+          const target = item.target_collection_id
+            ? collections.find((c) => c.id === item.target_collection_id)
+            : (item.mode === "account" || item.mode === "follow") &&
+                normalizedQuery
+              ? collections.find(
+                  (c) =>
+                    c.type === "account" &&
+                    c.dataKind !== "audience" &&
+                    normalizeHandle(c.accountProfile?.username || c.query) ===
+                      normalizedQuery,
+                )
+              : undefined;
           if (!target) continue;
-          if (key in imported) {
+          const entryId = item.id || "";
+          const followChanged =
+            item.mode === "follow" &&
+            hasFollowDelta(item.logs) &&
+            (!entryId || !importedIds.has(entryId));
+          if (!followChanged && key in imported) {
             const saved = imported[key];
-            if (typeof item.count === "number" && saved >= 0 && saved === item.count)
+            if (
+              typeof item.count === "number" &&
+              saved >= 0 &&
+              saved === item.count
+            )
               continue;
             if (typeof item.count !== "number" && saved >= 0) continue;
           }
@@ -4181,6 +4210,10 @@ function App() {
           imported[key] =
             typeof item.count === "number" ? item.count : lineCount;
           saveJson(importedOutputsKey, imported);
+          if (entryId) {
+            importedIds.add(entryId);
+            saveJson(importedHistoryIdsKey, [...importedIds].slice(-100));
+          }
           window.dispatchEvent(new CustomEvent("twview-twtoru-imported"));
         }
       } catch {
@@ -9013,24 +9046,49 @@ function TwtoruFetchView({
     if (connected !== "online" || !autoImport || importing || state.running)
       return;
     const seenOutputs = new Set<string>();
+    const importedIds = new Set(
+      load<string[]>("x-archive-twtoru-imported-ids", []),
+    );
+    let pendingTargetId = "";
     const pending = history.find((item) => {
       if (item.status !== "done" || !item.output) return false;
       const key = normalizeOutputKey(item.output);
       if (seenOutputs.has(key)) return false;
       seenOutputs.add(key);
-      if (
-        !item.target_collection_id ||
-        !existingCollections.some((c) => c.id === item.target_collection_id)
-      )
-        return false;
+      const normalizedQuery = normalizeHandle(item.query);
+      const matchedTarget = item.target_collection_id
+        ? existingCollections.find((c) => c.id === item.target_collection_id)
+        : (item.mode === "account" || item.mode === "follow") && normalizedQuery
+          ? existingCollections.find(
+              (c) =>
+                c.type === "account" &&
+                c.dataKind !== "audience" &&
+                normalizeHandle(c.accountProfile?.username || c.query) ===
+                  normalizedQuery,
+            )
+          : undefined;
+      if (!matchedTarget) return false;
+      pendingTargetId = matchedTarget.id;
       const entryKey = item.id || key;
       if (attemptedAutoImportIdsRef.current.has(entryKey)) return false;
+      const followChanged =
+        item.mode === "follow" &&
+        Array.isArray(item.logs) &&
+        item.logs.some((line) =>
+          /\+[1-9]\d*件\s*\/\s*-\d+件|\+\d+件\s*\/\s*-[1-9]\d*件/.test(line),
+        ) &&
+        (!item.id || !importedIds.has(item.id));
+      if (followChanged) return true;
       return !isOutputAlreadyImported(item.output, item.count);
     });
     if (!pending?.output) return;
     attemptedAutoImportIdsRef.current.add(
       pending.id || normalizeOutputKey(pending.output),
     );
+    if (pending.id) {
+      importedIds.add(pending.id);
+      saveJson("x-archive-twtoru-imported-ids", [...importedIds].slice(-100));
+    }
     void importFromOutput(pending.output, {
       mode:
         pending.mode === "search"
@@ -9041,7 +9099,7 @@ function TwtoruFetchView({
       value: pending.query || "",
       relation: pending.relation === "followers" ? "followers" : "following",
       count: pending.count,
-      targetCollectionId: pending.target_collection_id,
+      targetCollectionId: pendingTargetId || pending.target_collection_id,
       stayOnView: true,
     });
   }, [
