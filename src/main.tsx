@@ -4115,14 +4115,17 @@ function App() {
         }>;
         if (!Array.isArray(history) || !history.length) return;
         const imported = load<Record<string, number>>(importedOutputsKey, {});
+        const seenOutputs = new Set<string>();
         for (const item of history) {
           if (item.status !== "done" || !item.output || !item.target_collection_id)
             continue;
+          const key = normalizeKey(item.output);
+          if (seenOutputs.has(key)) continue;
+          seenOutputs.add(key);
           const target = collections.find(
             (c) => c.id === item.target_collection_id,
           );
           if (!target) continue;
-          const key = normalizeKey(item.output);
           if (key in imported) {
             const saved = imported[key];
             if (typeof item.count === "number" && saved >= 0 && saved === item.count)
@@ -9005,18 +9008,29 @@ function TwtoruFetchView({
     }
   }, [connected, state.done, state.running, loadHistory]);
 
+  const attemptedAutoImportIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (connected !== "online" || !autoImport || importing || state.running)
       return;
-    const pending = history.find(
-      (item) =>
-        item.status === "done" &&
-        item.output &&
-        item.target_collection_id &&
-        existingCollections.some((c) => c.id === item.target_collection_id) &&
-        !isOutputAlreadyImported(item.output, item.count),
-    );
+    const seenOutputs = new Set<string>();
+    const pending = history.find((item) => {
+      if (item.status !== "done" || !item.output) return false;
+      const key = normalizeOutputKey(item.output);
+      if (seenOutputs.has(key)) return false;
+      seenOutputs.add(key);
+      if (
+        !item.target_collection_id ||
+        !existingCollections.some((c) => c.id === item.target_collection_id)
+      )
+        return false;
+      const entryKey = item.id || key;
+      if (attemptedAutoImportIdsRef.current.has(entryKey)) return false;
+      return !isOutputAlreadyImported(item.output, item.count);
+    });
     if (!pending?.output) return;
+    attemptedAutoImportIdsRef.current.add(
+      pending.id || normalizeOutputKey(pending.output),
+    );
     void importFromOutput(pending.output, {
       mode:
         pending.mode === "search"
